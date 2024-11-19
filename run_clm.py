@@ -33,7 +33,7 @@ from typing import Optional
 import datasets
 import evaluate
 import torch
-from datasets import load_dataset
+from datasets import load_dataset, load_from_disk
 
 import transformers
 from transformers import (
@@ -175,6 +175,12 @@ class DataTrainingArguments:
         default=None,
         metadata={"help": "An optional input validation data file to evaluate the perplexity on (a text file)."},
     )
+    grouped_dataset_name: Optional[str] = field(
+        default=None, metadata={"help": "The name of the grouped dataset to use (via the datasets library) to save tokenize+group time."}
+    )
+    tokenized_dataset_name: Optional[str] = field(
+        default=None, metadata={"help": "The name of the tokenized dataset to use (via the datasets library) to save tokenize time."}
+    )
     max_train_samples: Optional[int] = field(
         default=None,
         metadata={
@@ -314,26 +320,30 @@ def main():
             token=model_args.token,
             streaming=data_args.streaming,
             trust_remote_code=model_args.trust_remote_code,
+            num_proc=data_args.preprocessing_num_workers,
         )
         if "validation" not in raw_datasets.keys():
-            raw_datasets["validation"] = load_dataset(
-                data_args.dataset_name,
-                data_args.dataset_config_name,
-                split=f"train[:{data_args.validation_split_percentage}%]",
-                cache_dir=model_args.cache_dir,
-                token=model_args.token,
-                streaming=data_args.streaming,
-                trust_remote_code=model_args.trust_remote_code,
-            )
-            raw_datasets["train"] = load_dataset(
-                data_args.dataset_name,
-                data_args.dataset_config_name,
-                split=f"train[{data_args.validation_split_percentage}%:]",
-                cache_dir=model_args.cache_dir,
-                token=model_args.token,
-                streaming=data_args.streaming,
-                trust_remote_code=model_args.trust_remote_code,
-            )
+            raw_datasets = raw_datasets['train'].train_test_split(
+                test_size=data_args.validation_split_percentage * 0.01, seed=training_args.seed, shuffle=True)
+            raw_datasets["validation"] = raw_datasets.pop("test")
+            # raw_datasets["validation"] = load_dataset(
+            #     data_args.dataset_name,
+            #     data_args.dataset_config_name,
+            #     split=f"train[:{data_args.validation_split_percentage}%]",
+            #     cache_dir=model_args.cache_dir,
+            #     token=model_args.token,
+            #     streaming=data_args.streaming,
+            #     trust_remote_code=model_args.trust_remote_code,
+            # )
+            # raw_datasets["train"] = load_dataset(
+            #     data_args.dataset_name,
+            #     data_args.dataset_config_name,
+            #     split=f"train[{data_args.validation_split_percentage}%:]",
+            #     cache_dir=model_args.cache_dir,
+            #     token=model_args.token,
+            #     streaming=data_args.streaming,
+            #     trust_remote_code=model_args.trust_remote_code,
+            # )
     else:
         data_files = {}
         dataset_args = {}
@@ -358,22 +368,25 @@ def main():
         )
         # If no validation data is there, validation_split_percentage will be used to divide the dataset.
         if "validation" not in raw_datasets.keys():
-            raw_datasets["validation"] = load_dataset(
-                extension,
-                data_files=data_files,
-                split=f"train[:{data_args.validation_split_percentage}%]",
-                cache_dir=model_args.cache_dir,
-                token=model_args.token,
-                **dataset_args,
-            )
-            raw_datasets["train"] = load_dataset(
-                extension,
-                data_files=data_files,
-                split=f"train[{data_args.validation_split_percentage}%:]",
-                cache_dir=model_args.cache_dir,
-                token=model_args.token,
-                **dataset_args,
-            )
+            raw_datasets = raw_datasets.train_test_split(
+                test_size=data_args.validation_split_percentage * 0.01, seed=training_args.seed, shuffle=True)
+            raw_datasets["validation"] = raw_datasets.pop("test")
+            # raw_datasets["validation"] = load_dataset(
+            #     extension,
+            #     data_files=data_files,
+            #     split=f"train[:{data_args.validation_split_percentage}%]",
+            #     cache_dir=model_args.cache_dir,
+            #     token=model_args.token,
+            #     **dataset_args,
+            # )
+            # raw_datasets["train"] = load_dataset(
+            #     extension,
+            #     data_files=data_files,
+            #     split=f"train[{data_args.validation_split_percentage}%:]",
+            #     cache_dir=model_args.cache_dir,
+            #     token=model_args.token,
+            #     **dataset_args,
+            # )
 
     # See more about loading any type of standard or custom dataset (from files, python dict, pandas DataFrame, etc) at
     # https://huggingface.co/docs/datasets/loading_datasets.
@@ -470,21 +483,27 @@ def main():
         return output
 
     with training_args.main_process_first(desc="dataset map tokenization"):
-        if not data_args.streaming:
-            tokenized_datasets = raw_datasets.map(
-                tokenize_function,
-                batched=True,
-                num_proc=data_args.preprocessing_num_workers,
-                remove_columns=column_names,
-                load_from_cache_file=not data_args.overwrite_cache,
-                desc="Running tokenizer on dataset",
-            )
+        if data_args.grouped_dataset_name is None:  # else directly load the grouped dataset
+            if data_args.tokenized_dataset_name is not None:
+                tokenized_datasets = load_from_disk(data_args.tokenized_dataset_name)
+            if not data_args.streaming:
+                tokenized_datasets = raw_datasets.map(
+                    tokenize_function,
+                    batched=True,
+                    num_proc=data_args.preprocessing_num_workers,
+                    remove_columns=column_names,
+                    load_from_cache_file=not data_args.overwrite_cache,
+                    desc="Running tokenizer on dataset",
+                )
+                tokenized_datasets.save_to_disk(f"{data_args.dataset_name}/tokenized")
+            else:
+                tokenized_datasets = raw_datasets.map(
+                    tokenize_function,
+                    batched=True,
+                    remove_columns=column_names,
+                )
         else:
-            tokenized_datasets = raw_datasets.map(
-                tokenize_function,
-                batched=True,
-                remove_columns=column_names,
-            )
+            tokenized_datasets = None
     if hasattr(config, "max_position_embeddings"):
         max_pos_embeddings = config.max_position_embeddings
     else:
@@ -534,22 +553,26 @@ def main():
     # https://huggingface.co/docs/datasets/process#map
 
     with training_args.main_process_first(desc="grouping texts together"):
-        if not data_args.streaming:
-            lm_datasets = tokenized_datasets.map(
-                group_texts,
-                batched=True,
-                num_proc=data_args.preprocessing_num_workers,
-                load_from_cache_file=not data_args.overwrite_cache,
-                desc=f"Grouping texts in chunks of {block_size}",
-            )
+        if data_args.grouped_dataset_name is not None:  # else directly load the grouped dataset
+            lm_datasets = load_from_disk(data_args.grouped_dataset_name)
         else:
-            lm_datasets = tokenized_datasets.map(
-                group_texts,
-                batched=True,
-            )
+            if not data_args.streaming:
+                lm_datasets = tokenized_datasets.map(
+                    group_texts,
+                    batched=True,
+                    num_proc=data_args.preprocessing_num_workers,
+                    load_from_cache_file=not data_args.overwrite_cache,
+                    desc=f"Grouping texts in chunks of {block_size}",
+                )
+                lm_datasets.save_to_disk(f"{data_args.dataset_name}/grouped")
+            else:
+                lm_datasets = tokenized_datasets.map(
+                    group_texts,
+                    batched=True,
+                )
 
     if training_args.do_train:
-        if "train" not in tokenized_datasets:
+        if "train" not in lm_datasets:
             raise ValueError("--do_train requires a train dataset")
         train_dataset = lm_datasets["train"]
         if data_args.max_train_samples is not None:
@@ -557,10 +580,10 @@ def main():
             train_dataset = train_dataset.select(range(max_train_samples))
 
     if training_args.do_eval:
-        if "validation" not in tokenized_datasets:
+        if "validation" not in lm_datasets:
             raise ValueError("--do_eval requires a validation and test dataset")
         eval_dataset = lm_datasets["validation"]
-        test_dataset = lm_datasets["test"] if "test" in tokenized_datasets else eval_dataset
+        test_dataset = lm_datasets["test"] if "test" in lm_datasets else eval_dataset
         if data_args.max_eval_samples is not None:
             max_eval_samples = min(len(eval_dataset), data_args.max_eval_samples)
             eval_dataset = eval_dataset.select(range(max_eval_samples))
@@ -624,8 +647,8 @@ def main():
 
         metrics = trainer.evaluate(test_dataset)
 
-        # max_eval_samples = data_args.max_eval_samples if data_args.max_eval_samples is not None else len(eval_dataset)
-        # metrics["eval_samples"] = min(max_eval_samples, len(eval_dataset))
+        max_eval_samples = data_args.max_eval_samples if data_args.max_eval_samples is not None else len(eval_dataset)
+        metrics["eval_samples"] = min(max_eval_samples, len(eval_dataset))
         try:
             perplexity = math.exp(metrics["eval_loss"])
         except OverflowError:
