@@ -1,13 +1,40 @@
-#!/bin/bash
+#!/bin/sh
 
-python run_clm.py \
-    --model_name_or_path /nfs/turbo/coe-mahlke/llm/ckpt/gpt2-124m/gpt \
-    --dataset_name /nfs/turbo/coe-mahlke/wikitext/wikitext-2-raw-v1 \
-    --cache_dir /nfs/turbo/coe-mahlke/llm/ \
-    --output_dir /scratch/mahlke_root/mahlke0/panyj/ \
-    --streaming \
+export WANDB_PROJECT=gpt2_pretrain
+# https://github.com/huggingface/transformers/issues/25032 resume wandb
+export WANDB_RESUME="allow"
+# export WANDB_RUN_ID=
+
+CUDA_VISIBLE_DEVICES=0,1 \
+/data3/panyj/anaconda3/envs/llm_venv/bin/torchrun --nproc_per_node 2 run_clm.py --output_dir /data3/panyj/llm_output/gpt2-ddp \
+    --model_name_or_path /data3/panyj/dataset/llm/models/gpt2 \
+    --dataset_name /data3/panyj/dataset/llm/openwebtext \
+    --cache_dir /data3/panyj/dataset/llm \
+    --grouped_dataset_name /data3/panyj/dataset/llm/openwebtext/grouped \
+    --report_to wandb \
+    --run_name gpt2_trained_2k \
+    --preprocessing_num_workers 32 \
+    --do_train \
     --do_eval \
-    --dataloader_num_workers 64 \
-    --per_device_train_batch_size 1 \
-    --per_device_eval_batch_size 1 \
+    --dataloader_num_workers 8 \
+    --per_device_train_batch_size 16 \
+    --per_device_eval_batch_size 16 \
     --bf16 \
+    --learning_rate 1e-5 \
+    --weight_decay 1e-1 \
+    --adam_beta1 0.9 \
+    --adam_beta2 0.95 \
+    --max_grad_norm 1.0 \
+    --trust_remote_code=True \
+    --lr_scheduler_type='cosine_with_min_lr' \
+    --lr_scheduler_kwargs='{"min_lr": 1e-6}' \
+    --warmup_steps 2000 \
+    --max_steps 3000 \
+    --logging_steps 100 \
+    --max_eval_samples 1000 \
+    --save_steps 1000 \
+
+    # --gradient_accumulation_steps 5 * 8 \
+    # --lr_scheduler_kwargs '{"num_warmup_steps": 2000, "min_lr_rate": 0.1}' \
+        # --torch_compile True \
+
