@@ -3,3 +3,5 @@ venv_llm/
 
 # log
 wandb/
+
+*.pyc

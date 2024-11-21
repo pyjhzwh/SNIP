@@ -1,0 +1,762 @@
+# Description: This file implements the fake quantization between (FP8, FP4) and (FP32, BF16)
+import torch
+from typing import Union
+
+FPX_TYPE = {
+    "fp8_e4m3": [4, 3],
+    "fp8_e5m2": [5, 2],
+    "fp9_e5m3": [5, 3],
+    "fp9_e4m4": [4, 4],
+    "fp8_e3m4": [3, 4],
+    "fp8_e2m5": [2, 5],
+    "fp4_e2m1": [2, 1],
+    # "fp4_e1m2": [1, 2],  #e1m2 known to have issues
+}
+
+
+def _n_ones(n: int) -> int:
+    return (1 << n) - 1
+
+
+EBITS_FP32, MBITS_FP32 = 8, 23
+EXP_BIAS_FP32 = _n_ones(EBITS_FP32 - 1)
+
+EBITS_BF16, MBITS_BF16 = 8, 7
+EXP_BIAS_BF16 = _n_ones(EBITS_BF16 - 1)
+
+
+def cast_to_fpx_repre_dynamic_scale(
+    x: torch.Tensor,
+    fpx_scheme: str,
+    rowwise_quant: bool = False,
+) -> torch.Tensor:
+    if fpx_scheme == "bf16":
+        return x
+    # fpx
+    # fpx dynamic scale
+    if not rowwise_quant:
+        local_amax = x.abs().max()
+    else:
+        local_amax = x.abs().amax(dim=1, keepdim=True)  # rowwise max
+    ebits, mbits = FPX_TYPE[fpx_scheme]
+    exp_bias = _n_ones(ebits - 1)
+    max_fpx = (2 - 2 ** (-mbits + 1)) * 2 ** (exp_bias + 1)
+    scale = max_fpx / local_amax
+    scale_inv = 1.0 / scale
+
+    # cast to fpx, then cast back to original dtype
+    x_in_dtype = x.dtype
+    x = x * scale
+    ebits, mbits = FPX_TYPE[fpx_scheme]
+    if x.dtype == torch.float32:
+        x_fpx = fp32_to_fpx_fake_quant(x, ebits, mbits)
+        x_fpx_fp32 = fpx_to_fp32_fake_quant(x_fpx, ebits, mbits)
+        x_fpx_fp32 = x_fpx_fp32 * scale_inv
+        x_fpx_repre = x_fpx_fp32.to(x_in_dtype)
+        del x_fpx, x_fpx_fp32
+    elif x.dtype == torch.bfloat16:
+        x_fpx = bf16_to_fpx_fake_quant(x, ebits, mbits)
+        x_fpx_bf16 = fpx_to_bf16_fake_quant(x_fpx, ebits, mbits)
+        x_fpx_bf16 = x_fpx_bf16 * scale_inv
+        x_fpx_repre = x_fpx_bf16.to(x_in_dtype)
+        del x_fpx, x_fpx_bf16
+    else:
+        raise ValueError(f"Unsupported dtype {x.dtype}")
+
+    return x_fpx_repre
+
+
+def cast_to_fpx_repre(
+    x: torch.Tensor,
+    fp8_meta_tensor,
+    fp8_tensor,
+    fpx_scheme: str,
+    rowwise_quant: bool = False,
+) -> torch.Tensor:
+    x_in_dtype = x.dtype
+    if not rowwise_quant:
+        scale = fp8_meta_tensor.scale[fp8_tensor]
+        scale_inv = fp8_meta_tensor.scale_inv[fp8_tensor]
+    else:
+        scale = fp8_meta_tensor.rw_scale[fp8_tensor]
+        scale_inv = fp8_meta_tensor.rw_scale_inv[fp8_tensor]
+    x = x * scale
+    ebits, mbits = FPX_TYPE[fpx_scheme]
+    if x.dtype == torch.float32:
+        x_fpx = fp32_to_fpx_fake_quant(x, ebits, mbits)
+        x_fpx_fp32 = fpx_to_fp32_fake_quant(x_fpx, ebits, mbits)
+        x_fpx_fp32 = x_fpx_fp32 * scale_inv
+        x_fpx_repre = x_fpx_fp32.to(x_in_dtype)
+        del x_fpx, x_fpx_fp32
+    elif x.dtype == torch.bfloat16:
+        x_fpx = bf16_to_fpx_fake_quant(x, ebits, mbits)
+        x_fpx_bf16 = fpx_to_bf16_fake_quant(x_fpx, ebits, mbits)
+        x_fpx_bf16 = x_fpx_bf16 * scale_inv
+        x_fpx_repre = x_fpx_bf16.to(x_in_dtype)
+        del x_fpx, x_fpx_bf16
+    else:
+        raise ValueError(f"Unsupported dtype {x.dtype}")
+
+    return x_fpx_repre
+
+
+def fp32_to_fpx_fake_quant(
+    x: torch.Tensor,
+    ebits: int,
+    mbits: int,
+) -> torch.Tensor:
+    """
+    Casts a tensor from Fp32 to FPx using fake quantization. Make sure x is already scaled.
+    store in uint8 if ebits + mbits + 1 <= 8
+    store in int16 if 8 < ebits + mbits + 1 <= 16
+    refer to https://github.com/pytorch/ao/blob/main/torchao/prototype/custom_fp_utils.py
+    """
+    if ebits == 5 and mbits == 2:
+        return fp32_to_fp8_e5m2_fake_quant(x)
+    assert x.dtype == torch.float32, "Input must be float32"
+    if 1 + ebits + mbits <= 8:
+        out_type = torch.uint8
+    else:
+        assert 1 + ebits + mbits <= 16, "ebits + mbits + signbit must be <= 16"
+        out_type = torch.int16
+
+    # calculate constants
+    exp_bias = _n_ones(ebits - 1)
+    # all E bits and M bits are 1, sign bit is 0, e.g. S.1111.111
+    naninf_int = _n_ones(ebits + mbits)
+    # all E bits and M bits are 1 except the last mantissa bit, e.g. S.1111.110
+    max_normal = (2 - 2 ** (-mbits + 1)) * 2 ** (exp_bias + 1)
+    max_normal_int = naninf_int - 0x1
+    # all E bits and M bits are 0 except the last exponent bit, e.g. S.0001.000
+    min_normal = 2 ** (-exp_bias + 1)
+    # round offset to add to mantissa, -1 because we round-to-nearest even
+    round_offset_int32 = _n_ones(MBITS_FP32 - mbits - 1)
+
+    # to conversion to denormal as well as rounding up to normal
+    # equivelent to mantissa bit shift to right
+    subnormal_exp = (
+        # exp bias difference
+        (EXP_BIAS_FP32 - exp_bias)
+        # mantissa bits difference, we only use the least significant x bits
+        + (MBITS_FP32 - mbits)
+        # 1 bit for hidden mantissa bit for normal values
+        + 1
+    )
+    subnormal_int = subnormal_exp << MBITS_FP32
+    subnormal_float = torch.tensor(
+        subnormal_int, dtype=torch.uint32, device=x.device
+    ).view(torch.float32)
+
+    # sign_mask = 0x1 << (ebits + mbits)
+
+    # for bit manipulation
+    # Note that we have torch.uint32, but some ops like cpu bit shifts
+    # do not work on it. So, we stay in int32.
+    x = x.view(torch.int32)
+    # get fp32 sign
+    sign_mask = x & 0x80000000
+    # remove sign for now
+    x = x ^ sign_mask
+    # back to float32
+    x = x.view(torch.float32)
+
+    # set masks to handle different range of data
+    naninf_mask = torch.logical_or((x == float("nan")), (x == float("inf")))
+    saturate_mask = torch.logical_and(x >= max_normal, torch.logical_not(naninf_mask))
+    subnormal_mask = torch.logical_and(x < min_normal, torch.logical_not(naninf_mask))
+    normal_mask = torch.logical_not(torch.logical_or(saturate_mask, subnormal_mask))
+
+    # handle subnormals, shift the mantissa and rounds
+    x_subnormal = x + subnormal_float
+    x_subnormal = x_subnormal.view(torch.int32)
+    x_subnormal = x_subnormal - subnormal_int
+    x_subnormal = x_subnormal.to(out_type)
+
+    # normal range, adjust the exponent and round
+    x_normal = x.view(torch.int32)
+    # if the next bit right to the leat mantissa bit is odd
+    mant_odd = (x_normal >> (MBITS_FP32 - mbits)) & 0x1
+    # update exponent, round bias
+    val_to_add = (EXP_BIAS_FP32 - exp_bias) << MBITS_FP32
+    # round-to-nearest even
+    x_normal += mant_odd + round_offset_int32
+    x_normal -= val_to_add
+    # truncate the extra mantissa bits
+    x_normal = x_normal >> (MBITS_FP32 - mbits)
+    x_normal = x_normal.to(out_type)
+
+    x = torch.full_like(x, naninf_int, dtype=out_type, device=x.device)
+    x = torch.where(subnormal_mask, x_subnormal, x)
+    x = torch.where(normal_mask, x_normal, x)
+    x = torch.where(saturate_mask, max_normal_int, x)
+
+    # add sign back
+    sign_lp = sign_mask >> (EBITS_FP32 + MBITS_FP32 - ebits - mbits)
+    sign_lp = sign_lp.to(out_type)
+    sign_0s = 0x1 << (ebits + mbits)
+    # because of signed shift, we need to mask out the possible 1s
+    sign_lp = sign_lp & sign_0s
+    x = x | sign_lp
+
+    return x.to(out_type)
+
+
+def fpx_to_fp32_fake_quant(
+    x: torch.Tensor,
+    ebits: int,
+    mbits: int,
+) -> torch.Tensor:
+    """
+    Casts a tensor from FPx to Fp32 using fake quantization.
+    Should scale back x outside this function.
+    """
+    if ebits == 5 and mbits == 2:
+        return fp8_e5m2_to_fp32_fake_quant(x)
+    assert x.dtype in [
+        torch.uint8,
+        torch.int8,
+        torch.uint16,
+        torch.int16,
+    ], "Input must be uint8 or int16"
+    assert ebits + mbits <= 16, "ebits + mbits + signbit must be <= 16"
+
+    sign_mask = 0x1 << (ebits + mbits)
+    exp_bias = _n_ones(ebits - 1)
+    mantissa_mask = _n_ones(mbits)
+
+    # save the sign
+    sign_lp = x & sign_mask
+    # remove sign
+    x = x ^ sign_lp
+
+    # zero mask
+    zero_mask = x == 0
+    # naninf mask
+    naninf_mask = x == _n_ones(ebits + mbits)
+
+    # subnormal mask, < min_normal e.g. S.0001.000
+    subnormal_mask = x < (1 << mbits)
+    # all E bits and M bits are 0 except the last exponent bit, e.g. S.0001.000
+    min_normal = 2 ** (-exp_bias + 1)
+
+    # subnormal values
+    # a trick to adjust to normal region, then substract
+    # set exp_bit to 1
+    x_subnormal = x
+    x_subnormal = x_subnormal | (0x1 << mbits)
+    x = torch.where(subnormal_mask, x_subnormal, x)
+
+    # normal values
+
+    # 1. adjust exponent bits, and shift to 1:9
+    exp_bits_lp = (x >> mbits).to(torch.int32)
+    exp_bits_fp32 = exp_bits_lp - exp_bias + EXP_BIAS_FP32
+    exp_bits_fp32 = exp_bits_fp32 << MBITS_FP32
+
+    # 2. shift mantissa bits to 10:32
+    mantissa_lp_int32 = (x & mantissa_mask).to(torch.int32)
+    mantissa_bits_fp32 = mantissa_lp_int32 << (MBITS_FP32 - mbits)
+
+    # 3.pack exp and mantissa
+    result = exp_bits_fp32 | mantissa_bits_fp32
+
+    result = result.view(torch.float32)
+    # adjust subnormal values back
+    result = torch.where(subnormal_mask, result - min_normal, result)
+    result = torch.where(naninf_mask, float("inf"), result)
+
+    # add sign back
+    sign_fp32 = sign_lp.to(torch.int32)
+    sign_fp32 = sign_fp32 << (EBITS_FP32 + MBITS_FP32 - ebits - mbits)
+
+    result = result.view(torch.int32)
+    result = result | sign_fp32
+    result = result.view(torch.float32)
+
+    return result
+
+
+def bf16_to_fpx_fake_quant(
+    x: torch.Tensor,
+    ebits: int,
+    mbits: int,
+) -> torch.Tensor:
+    """
+    Casts a tensor from bf16 to FPx using fake quantization. Make sure x is already scaled.
+    store in uint8 if ebits + mbits + 1 <= 8
+    store in int16 if 8 < ebits + mbits + 1 <= 16
+    refer to https://github.com/pytorch/ao/blob/main/torchao/prototype/custom_fp_utils.py
+    """
+    if ebits == 5 and mbits == 2:
+        return bf16_to_fp8_e5m2_fake_quant(x)
+    assert x.dtype == torch.bfloat16, "Input must be bfloat16"
+    if 1 + ebits + mbits <= 8:
+        out_type = torch.uint8
+    else:
+        assert 1 + ebits + mbits <= 16, "ebits + mbits + signbit must be <= 16"
+        out_type = torch.int16
+
+    # calculate constants
+    exp_bias = _n_ones(ebits - 1)
+    # all E bits and M bits are 1, sign bit is 0, e.g. S.1111.111
+    naninf_int = _n_ones(ebits + mbits)
+    # all E bits and M bits are 1 except the last mantissa bit, e.g. S.1111.110
+    max_normal = (2 - 2 ** (-mbits + 1)) * 2 ** (exp_bias + 1)
+    max_normal_int = naninf_int - 0x1
+    # all E bits and M bits are 0 except the last exponent bit, e.g. S.0001.000
+    min_normal = 2 ** (-exp_bias + 1)
+    # round offset to add to mantissa, -1 because we round-to-nearest even
+    round_offset_int16 = _n_ones(MBITS_BF16 - mbits - 1)
+
+    # to conversion to denormal as well as rounding up to normal
+    # equivelent to mantissa bit shift to right
+    subnormal_exp = (
+        # exp bias difference
+        (EXP_BIAS_BF16 - exp_bias)
+        # mantissa bits difference, we only use the least significant x bits
+        + (MBITS_BF16 - mbits)
+        # 1 bit for hidden mantissa bit for normal values
+        + 1
+    )
+    subnormal_int = subnormal_exp << MBITS_BF16
+    subnormal_float = torch.tensor(
+        subnormal_int, dtype=torch.uint16, device=x.device
+    ).view(torch.bfloat16)
+
+    # sign_mask = 0x1 << (ebits + mbits)
+
+    # for bit manipulation
+    # Note that we have torch.uint16, but some ops like cpu bit shifts
+    # do not work on it. So, we stay in int16.
+    x = x.view(torch.int16)
+    # get bf16 sign
+    sign_mask = x & 0x8000
+    # remove sign for now
+    x = x ^ sign_mask
+    # back to bfloat16
+    x = x.view(torch.bfloat16)
+
+    # set masks to handle different range of data
+    naninf_mask = torch.logical_or((x == float("nan")), (x == float("inf")))
+    saturate_mask = torch.logical_and(x >= max_normal, torch.logical_not(naninf_mask))
+    subnormal_mask = torch.logical_and(x < min_normal, torch.logical_not(naninf_mask))
+    normal_mask = torch.logical_not(torch.logical_or(saturate_mask, subnormal_mask))
+
+    # handle subnormals, shift the mantissa and rounds
+    x_subnormal = x + subnormal_float
+    x_subnormal = x_subnormal.view(torch.int16)
+    x_subnormal = x_subnormal - subnormal_int
+    x_subnormal = x_subnormal.to(out_type)
+
+    # normal range, adjust the exponent and round
+    x_normal = x.view(torch.int16)
+    # if the next bit right to the leat mantissa bit is odd
+    mant_odd = (x_normal >> (MBITS_BF16 - mbits)) & 0x1
+    # update exponent, round bias
+    val_to_add = (EXP_BIAS_BF16 - exp_bias) << MBITS_BF16
+    x_normal -= val_to_add
+    # round-to-nearest even
+    x_normal += mant_odd + round_offset_int16
+    # truncate the extra mantissa bits
+    x_normal = x_normal >> (MBITS_BF16 - mbits)
+    x_normal = x_normal.to(out_type)
+
+    x = torch.full_like(x, naninf_int, dtype=out_type, device=x.device)
+    x = torch.where(subnormal_mask, x_subnormal, x)
+    x = torch.where(normal_mask, x_normal, x)
+    x = torch.where(saturate_mask, max_normal_int, x)
+
+    # add sign back
+    sign_lp = sign_mask >> (EBITS_BF16 + MBITS_BF16 - ebits - mbits)
+    sign_lp = sign_lp.to(out_type)
+    sign_0s = 0x1 << (ebits + mbits)
+    # because of signed shift, we need to mask out the possible 1s
+    sign_lp = sign_lp & sign_0s
+    x = x | sign_lp
+
+    return x.to(out_type)
+
+
+def fpx_to_bf16_fake_quant(
+    x: torch.Tensor,
+    ebits: int,
+    mbits: int,
+) -> torch.Tensor:
+    """
+    Casts a tensor from FPx to bf16 using fake quantization.
+    Should scale back x outside this function.
+    """
+    if ebits == 5 and mbits == 2:
+        return fp8_e5m2_to_bf16_fake_quant(x)
+    assert x.dtype in [
+        torch.uint8,
+        torch.int8,
+        torch.uint16,
+        torch.int16,
+    ], "Input must be uint8 or int16"
+    assert ebits + mbits <= 16, "ebits + mbits + signbit must be <= 16"
+
+    sign_mask = 0x1 << (ebits + mbits)
+    exp_bias = _n_ones(ebits - 1)
+    mantissa_mask = _n_ones(mbits)
+
+    # save the sign
+    sign_lp = x & sign_mask
+    # remove sign
+    x = x ^ sign_lp
+
+    # zero mask
+    zero_mask = x == 0
+    # naninf mask
+    naninf_mask = x == _n_ones(ebits + mbits)
+
+    # subnormal mask, < min_normal e.g. S.0001.000
+    subnormal_mask = x < (1 << mbits)
+    # all E bits and M bits are 0 except the last exponent bit, e.g. S.0001.000
+    min_normal = 2 ** (-exp_bias + 1)
+
+    # subnormal values
+    # a trick to adjust to normal region, then substract
+    # set exp_bit to 1
+    x_subnormal = x
+    x_subnormal = x_subnormal | (0x1 << mbits)
+    x = torch.where(subnormal_mask, x_subnormal, x)
+
+    # normal values
+
+    # 1. adjust exponent bits, and shift to 1:9
+    exp_bits_lp = (x >> mbits).to(torch.int16)
+    exp_bits_bf16 = exp_bits_lp - exp_bias + EXP_BIAS_BF16
+    exp_bits_bf16 = exp_bits_bf16 << MBITS_BF16
+
+    # 2. shift mantissa bits to 10:16
+    mantissa_lp_int16 = (x & mantissa_mask).to(torch.int16)
+    mantissa_bits_bf16 = mantissa_lp_int16 << (MBITS_BF16 - mbits)
+
+    # 3.pack exp and mantissa
+    result = exp_bits_bf16 | mantissa_bits_bf16
+
+    result = result.view(torch.bfloat16)
+    # adjust subnormal values back
+    result = torch.where(subnormal_mask, result - min_normal, result)
+    result = torch.where(naninf_mask, float("inf"), result)
+
+    # add sign back
+    sign_bf16 = sign_lp.to(torch.int16)
+    sign_bf16 = sign_bf16 << (EBITS_BF16 + MBITS_BF16 - ebits - mbits)
+
+    result = result.view(torch.int16)
+    result = result | sign_bf16
+    result = result.view(torch.bfloat16)
+
+    return result
+
+def fp32_to_fp8_e5m2_fake_quant(
+    x: torch.Tensor,
+) -> torch.Tensor:
+    """
+    Casts a tensor from Fp32 to FPx using fake quantization. Make sure x is already scaled.
+    store in uint8
+    ebits = 5, mbits = 2
+    refer to https://github.com/pytorch/ao/blob/main/torchao/prototype/custom_fp_utils.py
+    """
+    ebits = 5
+    mbits = 2
+    assert x.dtype == torch.float32, "Input must be float32"
+    out_type = torch.uint8
+    # calculate constants
+    exp_bias = _n_ones(ebits - 1)
+    # all E bits and M bits are 1. e.g. S.11111.00
+    inf_int = _n_ones(ebits + mbits) - _n_ones(mbits)
+    # all E bits are 1, M bits are {01, 10, 11}. Just select one for simplicity. S.11111.11
+    nan_int = _n_ones(ebits + mbits)
+    # all E bits and M bits are 1 except the last E bit, e.g. S.11110.11
+    # max_normal = (2 - 0.25) * 2 ** 15
+    max_normal = (2 - 2 ** (-mbits)) * 2 ** (exp_bias)
+    assert max_normal == 57344.0, "max_normal must be 57344.0"
+    # S.11110.11 = S.11111.00 - 1
+    max_normal_int = inf_int - 0x1
+    # all E bits and M bits are 0 except the last exponent bit, e.g. S.00001.00
+    min_normal = 2 ** (-exp_bias + 1)
+    # round offset to add to mantissa, -1 because we round-to-nearest even
+    round_offset_int32 = _n_ones(MBITS_FP32 - mbits - 1)
+    # to conversion to denormal as well as rounding up to normal
+    # equivelent to mantissa bit shift to right
+    subnormal_exp = (
+        # exp bias difference
+        (EXP_BIAS_FP32 - exp_bias)
+        # mantissa bits difference, we only use the least significant x bits
+        + (MBITS_FP32 - mbits)
+        # 1 bit for hidden mantissa bit for normal values
+        + 1
+    )
+    subnormal_int = subnormal_exp << MBITS_FP32
+    subnormal_float = torch.tensor(
+        subnormal_int, dtype=torch.uint32, device=x.device
+    ).view(torch.float32)
+    # sign_mask = 0x1 << (ebits + mbits)
+    # for bit manipulation
+    # Note that we have torch.uint32, but some ops like cpu bit shifts
+    # do not work on it. So, we stay in int32.
+    x = x.view(torch.int32)
+    # get fp32 sign
+    sign_mask = x & 0x80000000
+    # remove sign for now
+    x = x ^ sign_mask
+    # back to float32
+    x = x.view(torch.float32)
+    # set masks to handle different range of data
+    nan_mask = x == float("nan")
+    inf_mask = x == float("inf")
+    naninf_mask = torch.logical_or(nan_mask, inf_mask)
+    saturate_mask = torch.logical_and(x >= max_normal, torch.logical_not(naninf_mask))
+    subnormal_mask = torch.logical_and(x < min_normal, torch.logical_not(naninf_mask))
+    normal_mask = torch.logical_not(torch.logical_or(saturate_mask, subnormal_mask))
+    # handle subnormals, shift the mantissa and rounds
+    x_subnormal = x + subnormal_float
+    x_subnormal = x_subnormal.view(torch.int32)
+    x_subnormal = x_subnormal - subnormal_int
+    x_subnormal = x_subnormal.to(out_type)
+    # normal range, adjust the exponent and round
+    x_normal = x.view(torch.int32)
+    # if the next bit right to the leat mantissa bit is odd
+    mant_odd = (x_normal >> (MBITS_FP32 - mbits)) & 0x1
+    # update exponent, round bias
+    val_to_add = (EXP_BIAS_FP32 - exp_bias) << MBITS_FP32
+    # round-to-nearest even
+    x_normal += mant_odd + round_offset_int32
+    x_normal -= val_to_add
+    # truncate the extra mantissa bits
+    x_normal = x_normal >> (MBITS_FP32 - mbits)
+    x_normal = x_normal.to(out_type)
+    x = torch.full_like(x, nan_int, dtype=out_type, device=x.device)
+    x = torch.where(inf_mask, inf_int, x)
+    x = torch.where(subnormal_mask, x_subnormal, x)
+    x = torch.where(normal_mask, x_normal, x)
+    x = torch.where(saturate_mask, max_normal_int, x)
+    # add sign back
+    sign_lp = sign_mask >> (EBITS_FP32 + MBITS_FP32 - ebits - mbits)
+    sign_lp = sign_lp.to(out_type)
+    sign_0s = 0x1 << (ebits + mbits)
+    # because of signed shift, we need to mask out the possible 1s
+    sign_lp = sign_lp & sign_0s
+    x = x | sign_lp
+    return x.to(out_type)
+def fp8_e5m2_to_fp32_fake_quant(
+    x: torch.Tensor,
+) -> torch.Tensor:
+    """
+    Casts a tensor from FP8_E5M2 to Fp32 using fake quantization.
+    Should scale back x outside this function.
+    """
+    ebits = 5
+    mbits = 2
+    assert x.dtype in [
+        torch.uint8,
+        torch.int8,
+    ], "Input must be uint8 or int8"
+    sign_mask = 0x1 << (ebits + mbits)
+    exp_bias = _n_ones(ebits - 1)
+    mantissa_mask = _n_ones(mbits)
+    # save the sign
+    sign_lp = x & sign_mask
+    # remove sign
+    x = x ^ sign_lp
+    # zero mask
+    zero_mask = x == 0
+    # naninf mask
+    # all E bits and M bits are 1. e.g. S.11111.00
+    inf_int = _n_ones(ebits + mbits) - _n_ones(mbits)
+    # all E bits are 1, M bits are {01, 10, 11}.
+    nan_int = _n_ones(ebits + mbits)
+    inf_mask = x == inf_int
+    nan_mask = torch.logical_and(
+        (x >> mbits) == _n_ones(ebits), torch.logical_not(inf_mask)
+    )
+    # subnormal mask, < min_normal e.g. S.00001.00
+    subnormal_mask = x < (1 << mbits)
+    # all E bits and M bits are 0 except the last exponent bit, e.g. S.00001.00
+    min_normal = 2 ** (-exp_bias + 1)
+    # subnormal values
+    # a trick to adjust to normal region, then substract
+    # set exp_bit to 1
+    x_subnormal = x
+    x_subnormal = x_subnormal | (0x1 << mbits)
+    x = torch.where(subnormal_mask, x_subnormal, x)
+    # normal values
+    # 1. adjust exponent bits, and shift to 1:9
+    exp_bits_lp = (x >> mbits).to(torch.int32)
+    exp_bits_fp32 = exp_bits_lp - exp_bias + EXP_BIAS_FP32
+    exp_bits_fp32 = exp_bits_fp32 << MBITS_FP32
+    # 2. shift mantissa bits to 10:32
+    mantissa_lp_int32 = (x & mantissa_mask).to(torch.int32)
+    mantissa_bits_fp32 = mantissa_lp_int32 << (MBITS_FP32 - mbits)
+    # 3.pack exp and mantissa
+    result = exp_bits_fp32 | mantissa_bits_fp32
+    result = result.view(torch.float32)
+    # adjust subnormal values back
+    result = torch.where(subnormal_mask, result - min_normal, result)
+    result = torch.where(inf_mask, float("inf"), result)
+    result = torch.where(nan_mask, float("nan"), result)
+    # add sign back
+    sign_fp32 = sign_lp.to(torch.int32)
+    sign_fp32 = sign_fp32 << (EBITS_FP32 + MBITS_FP32 - ebits - mbits)
+    result = result.view(torch.int32)
+    result = result | sign_fp32
+    result = result.view(torch.float32)
+    return result
+
+def bf16_to_fp8_e5m2_fake_quant(
+    x: torch.Tensor,
+) -> torch.Tensor:
+    """
+    Casts a tensor from bf16 to FPx using fake quantization. Make sure x is already scaled.
+    store in uint8
+    ebits = 5, mbits = 2
+    refer to https://github.com/pytorch/ao/blob/main/torchao/prototype/custom_fp_utils.py
+    """
+    assert x.dtype == torch.bfloat16, "Input must be bfloat16"
+    ebits = 5
+    mbits = 2
+    out_type = torch.uint8
+    # calculate constants
+    exp_bias = _n_ones(ebits - 1)
+    # all E bits and M bits are 1. e.g. S.11111.00
+    inf_int = _n_ones(ebits + mbits) - _n_ones(mbits)
+    # all E bits are 1, M bits are {01, 10, 11}. Just select one for simplicity. S.11111.11
+    nan_int = _n_ones(ebits + mbits)
+    # all E bits and M bits are 1 except the last E bit, e.g. S.11110.11
+    # max_normal = (2 - 0.25) * 2 ** 15
+    max_normal = (2 - 2 ** (-mbits)) * 2 ** (exp_bias)
+    assert max_normal == 57344.0, "max_normal must be 57344.0"
+    max_normal_int = inf_int - 0x1
+    # all E bits and M bits are 0 except the last exponent bit, e.g. S.0001.000
+    min_normal = 2 ** (-exp_bias + 1)
+    # round offset to add to mantissa, -1 because we round-to-nearest even
+    round_offset_int16 = _n_ones(MBITS_BF16 - mbits - 1)
+    # to conversion to denormal as well as rounding up to normal
+    # equivelent to mantissa bit shift to right
+    subnormal_exp = (
+        # exp bias difference
+        (EXP_BIAS_BF16 - exp_bias)
+        # mantissa bits difference, we only use the least significant x bits
+        + (MBITS_BF16 - mbits)
+        # 1 bit for hidden mantissa bit for normal values
+        + 1
+    )
+    subnormal_int = subnormal_exp << MBITS_BF16
+    subnormal_float = torch.tensor(
+        subnormal_int, dtype=torch.uint16, device=x.device
+    ).view(torch.bfloat16)
+    # sign_mask = 0x1 << (ebits + mbits)
+    # for bit manipulation
+    # Note that we have torch.uint16, but some ops like cpu bit shifts
+    # do not work on it. So, we stay in int16.
+    x = x.view(torch.int16)
+    # get bf16 sign
+    sign_mask = x & 0x8000
+    # remove sign for now
+    x = x ^ sign_mask
+    # back to bfloat16
+    x = x.view(torch.bfloat16)
+    # set masks to handle different range of data
+    nan_mask = x == float("nan")
+    inf_mask = x == float("inf")
+    naninf_mask = torch.logical_or(nan_mask, inf_mask)
+    saturate_mask = torch.logical_and(x >= max_normal, torch.logical_not(naninf_mask))
+    subnormal_mask = torch.logical_and(x < min_normal, torch.logical_not(naninf_mask))
+    normal_mask = torch.logical_not(torch.logical_or(saturate_mask, subnormal_mask))
+    # handle subnormals, shift the mantissa and rounds
+    x_subnormal = x + subnormal_float
+    x_subnormal = x_subnormal.view(torch.int16)
+    x_subnormal = x_subnormal - subnormal_int
+    x_subnormal = x_subnormal.to(out_type)
+    # normal range, adjust the exponent and round
+    x_normal = x.view(torch.int16)
+    # if the next bit right to the leat mantissa bit is odd
+    mant_odd = (x_normal >> (MBITS_BF16 - mbits)) & 0x1
+    # update exponent, round bias
+    val_to_add = (EXP_BIAS_BF16 - exp_bias) << MBITS_BF16
+    x_normal -= val_to_add
+    # round-to-nearest even
+    x_normal += mant_odd + round_offset_int16
+    # truncate the extra mantissa bits
+    x_normal = x_normal >> (MBITS_BF16 - mbits)
+    x_normal = x_normal.to(out_type)
+    x = torch.full_like(x, nan_int, dtype=out_type, device=x.device)
+    x = torch.where(inf_mask, inf_int, x)
+    x = torch.where(subnormal_mask, x_subnormal, x)
+    x = torch.where(normal_mask, x_normal, x)
+    x = torch.where(saturate_mask, max_normal_int, x)
+    # add sign back
+    sign_lp = sign_mask >> (EBITS_BF16 + MBITS_BF16 - ebits - mbits)
+    sign_lp = sign_lp.to(out_type)
+    sign_0s = 0x1 << (ebits + mbits)
+    # because of signed shift, we need to mask out the possible 1s
+    sign_lp = sign_lp & sign_0s
+    x = x | sign_lp
+    return x.to(out_type)
+def fp8_e5m2_to_bf16_fake_quant(
+    x: torch.Tensor,
+) -> torch.Tensor:
+    """
+    Casts a tensor from FPx to bf16 using fake quantization.
+    Should scale back x outside this function.
+    """
+    ebits = 5
+    mbits = 2
+    assert x.dtype in [
+        torch.uint8,
+        torch.int8,
+    ], "Input must be uint8 or int8"
+    assert ebits + mbits <= 16, "ebits + mbits + signbit must be <= 16"
+    sign_mask = 0x1 << (ebits + mbits)
+    exp_bias = _n_ones(ebits - 1)
+    mantissa_mask = _n_ones(mbits)
+    # save the sign
+    sign_lp = x & sign_mask
+    # remove sign
+    x = x ^ sign_lp
+    # zero mask
+    zero_mask = x == 0
+    # naninf mask
+    # all E bits and M bits are 1. e.g. S.11111.00
+    inf_int = _n_ones(ebits + mbits) - _n_ones(mbits)
+    # all E bits are 1, M bits are {01, 10, 11}.
+    nan_int = _n_ones(ebits + mbits)
+    inf_mask = x == inf_int
+    nan_mask = torch.logical_and(
+        (x >> mbits) == _n_ones(ebits), torch.logical_not(inf_mask)
+    )
+    # subnormal mask, < min_normal e.g. S.0001.000
+    subnormal_mask = x < (1 << mbits)
+    # all E bits and M bits are 0 except the last exponent bit, e.g. S.0001.000
+    min_normal = 2 ** (-exp_bias + 1)
+    # subnormal values
+    # a trick to adjust to normal region, then substract
+    # set exp_bit to 1
+    x_subnormal = x
+    x_subnormal = x_subnormal | (0x1 << mbits)
+    x = torch.where(subnormal_mask, x_subnormal, x)
+    # normal values
+    # 1. adjust exponent bits, and shift to 1:9
+    exp_bits_lp = (x >> mbits).to(torch.int16)
+    exp_bits_bf16 = exp_bits_lp - exp_bias + EXP_BIAS_BF16
+    exp_bits_bf16 = exp_bits_bf16 << MBITS_BF16
+    # 2. shift mantissa bits to 10:16
+    mantissa_lp_int16 = (x & mantissa_mask).to(torch.int16)
+    mantissa_bits_bf16 = mantissa_lp_int16 << (MBITS_BF16 - mbits)
+    # 3.pack exp and mantissa
+    result = exp_bits_bf16 | mantissa_bits_bf16
+    result = result.view(torch.bfloat16)
+    # adjust subnormal values back
+    result = torch.where(subnormal_mask, result - min_normal, result)
+    result = torch.where(inf_mask, float("inf"), result)
+    result = torch.where(nan_mask, float("nan"), result)
+    # add sign back
+    sign_bf16 = sign_lp.to(torch.int16)
+    sign_bf16 = sign_bf16 << (EBITS_BF16 + MBITS_BF16 - ebits - mbits)
+    result = result.view(torch.int16)
+    result = result | sign_bf16
+    result = result.view(torch.bfloat16)
+    return result

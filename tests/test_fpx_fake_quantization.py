@@ -1,0 +1,44 @@
+import struct
+
+import torch
+from QuantFramework.fpx.fpx_fake_quantization import (
+    FPX_TYPE, fp32_to_fpx_fake_quant, fpx_to_fp32_fake_quant,
+    bf16_to_fpx_fake_quant, fpx_to_bf16_fake_quant,
+)
+def binary(num):
+    return "".join("{:0>8b}".format(c) for c in struct.pack("!f", num))
+
+
+torch.manual_seed(0)
+x = torch.randn(1024, dtype=torch.float32, device="cuda")
+for key, value in FPX_TYPE.items():
+    ebits, mbits = value[0], value[1]
+    amax = torch.max(torch.abs(x))
+    exp_bias = 1 << (ebits - 1) - 1
+    max_fpx = (2 - 2 ** (-mbits + 1)) * 2 ** (exp_bias + 1)
+    scale = max_fpx / amax
+    x_fpx = fp32_to_fpx_fake_quant(x * scale, ebits, mbits)
+    x_fpx_fp32 = fpx_to_fp32_fake_quant(x_fpx, ebits, mbits) / scale
+
+    exp_bias = 2 ** (ebits - 1) - 1
+    atol = pow(2, exp_bias - mbits - 1)  # subnormal / 2.0
+    rtol = pow(2, -mbits - 1)  # machine epsilon
+    torch.testing.assert_close(x_fpx_fp32, x, atol=atol, rtol=rtol)
+print(f"fp32 passed test of {list(FPX_TYPE.keys())}")
+
+x = torch.randn(1024, dtype=torch.bfloat16, device="cuda")
+# x = torch.tensor([1.1875], dtype=torch.bfloat16, device="cuda")
+for key, value in FPX_TYPE.items():
+    ebits, mbits = value[0], value[1]
+    amax = torch.max(torch.abs(x))
+    exp_bias = 1 << (ebits - 1) - 1
+    max_fpx = (2 - 2 ** (-mbits + 1)) * 2 ** (exp_bias + 1)
+    scale = 1.0  # (max_fpx / amax).to(torch.float32)
+    x_fpx = bf16_to_fpx_fake_quant(x * scale, ebits, mbits)
+    x_fpx_bf16 = fpx_to_bf16_fake_quant(x_fpx, ebits, mbits) / scale
+
+    exp_bias = 2 ** (ebits - 1) - 1
+    atol = pow(2, exp_bias - mbits - 1)  # subnormal / 2.0
+    rtol = pow(2, -mbits - 1)  # machine epsilon
+    torch.testing.assert_close(x_fpx_bf16, x, atol=atol, rtol=rtol)
+print(f"bf16 passed test of {list(FPX_TYPE.keys())}")
