@@ -1,10 +1,15 @@
 import struct
 
 import torch
-from QuantFramework.fpx.fpx_fake_quantization import (
-    FPX_TYPE, fp32_to_fpx_fake_quant, fpx_to_fp32_fake_quant,
-    bf16_to_fpx_fake_quant, fpx_to_bf16_fake_quant,
+from quant_framework.fpx.fpx_fake_quantization import (
+    FPX_TYPE,
+    fp32_to_fpx_fake_quant,
+    fpx_to_fp32_fake_quant,
+    bf16_to_fpx_fake_quant,
+    fpx_to_bf16_fake_quant,
 )
+
+
 def binary(num):
     return "".join("{:0>8b}".format(c) for c in struct.pack("!f", num))
 

@@ -30,14 +30,15 @@ def cast_to_fpx_repre_dynamic_scale(
     fpx_scheme: str,
     rowwise_quant: bool = False,
 ) -> torch.Tensor:
+    x_in_dtype = x.dtype
     if fpx_scheme == "bf16":
-        return x
+        return x.to(torch.bfloat16).to(x_in_dtype)
     # fpx
     # fpx dynamic scale
     if not rowwise_quant:
         local_amax = x.abs().max()
     else:
-        local_amax = x.abs().amax(dim=1, keepdim=True)  # rowwise max
+        local_amax = x.abs().amax(dim=-1, keepdim=True)  # rowwise max
     ebits, mbits = FPX_TYPE[fpx_scheme]
     exp_bias = _n_ones(ebits - 1)
     max_fpx = (2 - 2 ** (-mbits + 1)) * 2 ** (exp_bias + 1)
@@ -45,7 +46,6 @@ def cast_to_fpx_repre_dynamic_scale(
     scale_inv = 1.0 / scale
 
     # cast to fpx, then cast back to original dtype
-    x_in_dtype = x.dtype
     x = x * scale
     ebits, mbits = FPX_TYPE[fpx_scheme]
     if x.dtype == torch.float32:
