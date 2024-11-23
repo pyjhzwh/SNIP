@@ -37,8 +37,9 @@ all_fp8_formats = [
     # "fp4_e1m2",
 ]
 
+
 def prepare_fpx_configs(
-    num_gemms: int = 1,
+    use_bias=False,
 ) -> List[List[List[FPXConfig]]]:
     """Prepare the list of FPXConfigs for each GEMM in the model."""
     # for every single layer, we assume the following:
@@ -54,36 +55,37 @@ def prepare_fpx_configs(
         # [4, True, ["fp4_e2m1"]],
     ]
     fwd_layer_configs = [
-        [8, False, ["fp8_e4m3"]],
+        [8, True, ["fp8_e4m3", "fp8_e3m4"]],
+        [4, True, ["fp4_e2m1"]],
     ]
     bwd_layer_configs = [
-        [8, False, ["fp8_e5m2"]],
+        [8, True, ["fp8_e5m2", "fp8_e4m3"]],
+        [4, True, ["fp4_e2m1"]],
     ]
 
+    fwd_tensor_nums = 2 + int(use_bias)
+    bwd_tensor_nums = 1
     fpx_configs = [
-        [None for _ in range(num_gemms * 2)],
-        [None for _ in range(num_gemms)],
+        [None for _ in range(fwd_tensor_nums)],
+        [None for _ in range(bwd_tensor_nums)],
     ]
 
-    # fwd (num_gemms * 2): x, w; bwd (num_gemms): grad_out
-    for i in range(num_gemms):
-        fpx_configs[0][i * 2] = [
+    # fwd: x, w, (b); bwd (num_gemms): grad_out
+    for j in range(fwd_tensor_nums):
+        fpx_configs[0][j] = [
             FPXConfig(layer_config[0], fpx_format, layer_config[1])
             for layer_config in fwd_layer_configs
             for fpx_format in layer_config[2]
         ]
-        fpx_configs[0][i * 2 + 1] = [
-            FPXConfig(layer_config[0], fpx_format, layer_config[1])
-            for layer_config in fwd_layer_configs
-            for fpx_format in layer_config[2]
-        ]
-        fpx_configs[1][i] = [
+    for j in range(bwd_tensor_nums):
+        fpx_configs[1][j] = [
             FPXConfig(layer_config[0], fpx_format, layer_config[1])
             for layer_config in bwd_layer_configs
             for fpx_format in layer_config[2]
         ]
-    
-    return fpx_configs, layer_configs
+
+    return fpx_configs
+
 
 def unpack_fpx_configs(
     fpx_configs: Optional[List[FPXConfig]] = None, num_gemms=1

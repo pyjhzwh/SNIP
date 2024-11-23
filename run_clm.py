@@ -176,6 +176,12 @@ class ModelArguments:
         default=None,
         metadata={"help": "FPX config file"},
     )
+    estimate_quant_error: bool = field(
+        default=False,
+        metadata={
+            "help": "Enable estimation of quantization error to loss and gradient"
+        },
+    )
 
     def __post_init__(self):
         if self.config_overrides is not None and (
@@ -554,10 +560,16 @@ def main():
             f"Training new model from scratch - Total size={n_params/2**20:.2f}M params"
         )
 
-    if model_args.fpx:
-        convert_model_to_fpx(
-            model, model_args.fpx, fpx_configs=model_args.fpx_config_file
-        )
+    loss_error_meta = None
+    if model_args.estimate_quant_error:
+        loss_error_meta = {}
+    convert_model_to_fpx(
+        model,
+        model_args.fpx,
+        fpx_configs=model_args.fpx_config_file,
+        estimate_quant_error=model_args.estimate_quant_error,
+        loss_error_meta=loss_error_meta,
+    )
 
     # We resize the embeddings only when necessary to avoid index errors. If you are creating a model from scratch
     # on a small vocab and want a smaller embedding size, remove this test.
@@ -763,6 +775,14 @@ def main():
         trainer.log_metrics("train", metrics)
         trainer.save_metrics("train", metrics)
         trainer.save_state()
+
+    # save loss error meta
+    if model_args.estimate_quant_error:
+        rank = torch.distributed.get_rank() if torch.distributed.is_initialized() else 0
+        torch.save(
+            loss_error_meta,
+            os.path.join(training_args.output_dir, f"loss_error_meta_r{rank}.pt"),
+        )
 
     # Evaluation
     # if training_args.do_eval:
