@@ -1,6 +1,6 @@
 import torch
 from typing import List, Tuple, Union, Optional
-from quant_framework.utils import cast_if_needed
+from quant_framework.module.utils import cast_if_needed
 from quant_framework.fpx.fpx_config import FPXConfig
 from quant_framework.fpx.fpx_fake_quantization import cast_to_fpx_repre_dynamic_scale
 from quant_framework.module.base import FPXBaseModule
@@ -51,6 +51,7 @@ class _FPXLinear(torch.autograd.Function):
 
         # store for backward
         ctx.save_for_backward(inp, weight)
+        ctx.inp_shape = inp_shape
         ctx.activation_dtype = activation_dtype
         ctx.use_bias = use_bias
         ctx.fpx = fpx
@@ -76,7 +77,7 @@ class _FPXLinear(torch.autograd.Function):
         if ctx.use_bias:
             bgrad = grad_output.sum(0)
         return (
-            xgrad,
+            xgrad.view(ctx.inp_shape),
             wgrad,
             bgrad,
             None,  # use_bias
