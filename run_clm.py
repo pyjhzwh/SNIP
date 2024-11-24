@@ -54,6 +54,8 @@ from transformers.trainer_utils import get_last_checkpoint
 from transformers.utils import check_min_version, send_example_telemetry
 from transformers.utils.versions import require_version
 from quant_framework.utils import convert_model_to_fpx
+from quant_framework.training.trainer_callback import DumpEstErrorMetaCallback
+
 
 # Will error if the minimal version of Transformers is not installed. Remove at your own risks.
 # check_min_version("4.47.0.dev0")
@@ -752,6 +754,9 @@ def main():
             else None
         ),
     )
+    trainer.add_callback(
+        DumpEstErrorMetaCallback(model_args.estimate_quant_error, loss_error_meta)
+    )
 
     # Training
     if training_args.do_train:
@@ -775,14 +780,6 @@ def main():
         trainer.log_metrics("train", metrics)
         trainer.save_metrics("train", metrics)
         trainer.save_state()
-
-    # save loss error meta
-    if model_args.estimate_quant_error:
-        rank = torch.distributed.get_rank() if torch.distributed.is_initialized() else 0
-        torch.save(
-            loss_error_meta,
-            os.path.join(training_args.output_dir, f"loss_error_meta_r{rank}.pt"),
-        )
 
     # Evaluation
     # if training_args.do_eval:
