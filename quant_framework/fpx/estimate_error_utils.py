@@ -3,6 +3,10 @@ import torch
 from typing import List, Optional, Union, Dict, Any
 from quant_framework.fpx.fpx_config import FPXConfig
 from quant_framework.fpx.fpx_fake_quantization import cast_to_fpx_repre_dynamic_scale
+import numpy as np
+from scipy.optimize import Bounds, LinearConstraint, milp
+import itertools
+import random
 
 
 def frob_norm(x, **kwargs):
@@ -34,3 +38,268 @@ def get_estimate_error(
     # each element in the output tensor represents the estimated loss error
     # when applying the i-th fpx config
     return frob_norm(quant_error * grad_norm, dim=dim) / math.sqrt(numel)
+
+
+def get_combined_fpx_configs(fpx_configs: List[List[FPXConfig]]):
+    cartesian_product_list = []
+    for element in itertools.product(*fpx_configs):
+        cartesian_product_list.append(element)
+    return cartesian_product_list
+
+
+def get_combined_err(errs: List[torch.Tensor]):
+    """
+    Combine multiple error tensors by computing the Frobenius norm of their sum.
+
+    Args:
+        errs (torch.Tensor): A tensor of shape [n, ...] where n is the number of error tensors to combine.
+
+    Returns:
+        torch.Tensor: A tensor containing the combined errors.
+    """
+    combined_errs = []
+    for err_combination in itertools.product(*errs):
+        combined_err = torch.stack(err_combination).pow(2).sum().sqrt()
+        combined_errs.append(combined_err)
+    return torch.stack(combined_errs, dim=0)
+
+
+def estimate_matmul_efficiency(M: int, N: int, K: int, num_bits=8):
+    matmul_flops = 2 * M * N * K
+    precision_frac = num_bits / 8  # Note: we use fp8 as the efficiency baseline
+    matmul_latency = matmul_flops * precision_frac
+    cast_overhead = 0
+    # TODO (panyj): cast overhead fraction compared to matmul
+    # if num_bits < 16:
+    #     cast_overhead = (M * K + N * K) * 0.03 * (1 + precision_frac)
+    return matmul_latency + cast_overhead
+
+
+def extract_efficiency_and_loss_from_meta(meta_dict):
+    layer_configs = []
+    layer_efficiency_saving = []
+    layer_loss_err = []
+    layer_names = []
+    total_baseline_efficiency = 0
+    for k, v in meta_dict.items():
+        layer_names.append(k)
+        # efficiency_saving = [0]  # bf16
+        # loss_err = [0]  # bf16
+        efficiency_saving = []
+        loss_err = []
+
+        baseline_efficiency = estimate_matmul_efficiency(v["M"], v["N"], v["K"], 8)
+        total_baseline_efficiency += baseline_efficiency
+
+        fwd_loss_err = v["fwd_loss_err"]
+        fpx_configs = v["fpx_configs"]
+        for fpx_config, cur_loss_err in zip(fpx_configs, fwd_loss_err):
+            bits = fpx_config[0].bits
+            # cur_efficiency = estimate_matmul_efficiency(v["M"], v["N"], v["K"], bits)
+            # cur_effi_saving = baseline_efficiency - cur_efficiency
+            if bits == 8:
+                cur_effi_saving = 0
+            else:
+                cur_effi_saving = baseline_efficiency
+
+            # cur_effi_div_loss = cur_efficiency / cur_effi_saving
+            efficiency_saving.append(cur_effi_saving)
+            loss_err.append(cur_loss_err.item())
+
+        # config_efficiency_and_loss_lst.append(
+        #     [config_names, efficiency_saving, loss_err, effi_div_loss]
+        # )
+        # layer_configs.append(["bf16", *fpx_configs])
+        layer_configs.append(fpx_configs)
+        layer_efficiency_saving.append(efficiency_saving)
+        layer_loss_err.append(loss_err)
+
+    return (
+        layer_names,
+        layer_configs,
+        layer_efficiency_saving,
+        layer_loss_err,
+        total_baseline_efficiency,
+    )
+
+
+def knapsack_multi_choice_ILP(v, w, W, time_limit=None):
+    """
+    max sum_{i,j}(v_{i,j} x_{i,j})
+    s.t. sum_{i,k}(w_{i,j} x_{i,j}) <= W
+       sum_j (x_{i,j}) = 1 for all i
+    """
+    # rank layer i by v/w for max(x_{i,j})
+    # for a given i, rank configs by v/w for every x_{i,j}
+
+    n_items, n_choices = v.shape
+    c = -v.flatten()  # maximize v requires a negative cost for milp
+    w = w.flatten()
+
+    # Create A_eq for the equality constraints: sum_j (x_{i,j}) = 1 for all i
+    A_eq = np.zeros((n_items, n_items * n_choices))
+    for i in range(n_items):
+        A_eq[i, i * n_choices : (i + 1) * n_choices] = 1
+    b_eq = np.ones(n_items)
+
+    # Create A_ub for the weight constraint: sum_{i,j} (w_{i,j} * x_{i,j}) <= W
+    A_ub = w.reshape(1, -1)
+    b_ub = [W]
+
+    # Set bounds for each variable: x_{i,j} are integers between 0 and 1
+    bounds = Bounds(0, 1)
+
+    # Solve the MILP
+    integrality = np.ones(n_items * n_choices)  # All variables must be integers
+    res = milp(
+        c=c,
+        integrality=integrality,
+        constraints=[
+            LinearConstraint(A_eq, b_eq, b_eq),  # Equality constraints
+            LinearConstraint(A_ub, -np.inf, b_ub),  # Inequality constraint
+        ],
+        bounds=bounds,
+        options={"time_limit": time_limit},
+    )
+
+    if res.success:
+        weight_optimal = np.dot(A_ub, res.x)[0]
+        x = res.x.reshape((n_items, n_choices))
+        return x, weight_optimal, -1 * res.fun  # solution and optimal value of target
+    else:
+        raise RuntimeError("No feasible solution found")
+
+
+def get_best_fpx_configs(
+    loss_error_meta: Dict[str, Any],
+    loss_difference_budget: float = 0.01,
+    pp_size: int = 1,  # pipeline parallelism
+):
+    """
+    find the optimal fpx setting given the constraint on efficiency and max loss error allowed
+    """
+
+    (
+        layer_names,
+        layer_configs,
+        layer_efficiency_saving,
+        layer_loss_err,
+        baseline_efficiency,
+    ) = extract_efficiency_and_loss_from_meta(loss_error_meta)
+
+    # baseline (bf16) loss
+    max_loss_diff = loss_difference_budget
+
+    time_limit_mlip = 30.0
+    layer_efficiency_saving = np.array(layer_efficiency_saving)
+    layer_loss_err = np.array(layer_loss_err)
+    solution, loss_error_of_sol, best_efficiency_saving = knapsack_multi_choice_ILP(
+        layer_efficiency_saving,
+        layer_loss_err,
+        max_loss_diff,
+        time_limit=time_limit_mlip,
+    )
+    # convert 1-hot to index
+    solution_idx = np.argmax(solution, axis=1)
+    # best fpx configs per layer
+    best_layer_config = {}
+    for sol_idx, layer_name, layer_config in zip(
+        solution_idx, layer_names, layer_configs
+    ):
+        best_layer_config[layer_name] = layer_config[sol_idx]
+
+    return (
+        best_layer_config,
+        loss_error_of_sol,
+        best_efficiency_saving / baseline_efficiency,
+    )
+
+
+def init_layer_configs(
+    len_layers: int,
+    use_bias: bool,
+    x_fpx_config: FPXConfig,
+    w_fpx_config: FPXConfig,
+    b_fpx_config: FPXConfig,
+):
+
+    if not use_bias:
+        layer_configs = [(x_fpx_config, w_fpx_config) for _ in range(len_layers)]
+    else:
+        layer_configs = [
+            (x_fpx_config, w_fpx_config, b_fpx_config) for _ in range(len_layers)
+        ]
+    return layer_configs
+
+
+def get_estimate_error_for_configs(
+    loss_error_meta: Dict[str, Any],
+    fpx_configs: Dict[str, Any],
+):
+    total_loss_error = 0
+    for k, fpx_config in fpx_configs.items():
+        idx = loss_error_meta[k]["fpx_configs"].index(fpx_config)
+        total_loss_error += loss_error_meta[k]["fwd_loss_err"][idx]
+
+    return total_loss_error
+
+
+def get_random_fpx_configs(
+    loss_error_meta: Dict[str, Any],
+    target_efficiency_saving=0.0,
+    seed=None,
+    use_bias=True,
+):
+    """
+    given the target efficiency saving, random assign fp8 and fp4 to every layer
+    """
+    if seed is not None:
+        random.seed(seed)
+    (
+        layer_names,
+        _,
+        _,
+        _,
+        baseline_efficiency,
+    ) = extract_efficiency_and_loss_from_meta(loss_error_meta)
+
+    target_efficiency = baseline_efficiency * target_efficiency_saving
+    cur_effi_saving = 0
+    epsilon = 0.01
+
+    layer_configs = init_layer_configs(
+        len(layer_names),
+        use_bias=use_bias,
+        x_fpx_config=FPXConfig(8, "fp8_e3m4", True),
+        w_fpx_config=FPXConfig(8, "fp8_e3m4", True),
+        b_fpx_config=FPXConfig(8, "fp8_e3m4", False),
+    )
+
+    layer_order = list(range(len(layer_names)))
+    random.shuffle(layer_order)
+    cur_order_id = 0
+
+    while cur_effi_saving <= target_efficiency * (1 - epsilon):
+        original_layer_id = layer_order[cur_order_id]
+        layer_configs[original_layer_id] = (
+            FPXConfig(4, "fp4_e2m1", True),
+            FPXConfig(4, "fp4_e2m1", True),
+            FPXConfig(4, "fp4_e2m1", False),
+        )
+        dic = loss_error_meta[layer_names[original_layer_id]]
+        cur_effi_saving += estimate_matmul_efficiency(dic["M"], dic["N"], dic["K"])
+        cur_order_id += 1
+
+    random_layer_config = {}
+    for layer_name, layer_config in zip(layer_names, layer_configs):
+        random_layer_config[layer_name] = layer_config
+
+    estimate_loss_error = get_estimate_error_for_configs(
+        loss_error_meta, random_layer_config
+    )
+
+    return (
+        random_layer_config,
+        cur_effi_saving / baseline_efficiency,
+        estimate_loss_error,
+    )

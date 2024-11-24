@@ -1,4 +1,4 @@
-from ast import Dict
+import math
 import torch
 from typing import List, Tuple, Union, Optional, Dict, Any
 from quant_framework.module.utils import cast_if_needed, clear_tensor_data
@@ -63,10 +63,7 @@ class _FPXLinear(torch.autograd.Function):
             loss_error_meta[name]["M"] = inp.shape[0]
             loss_error_meta[name]["N"] = out_features
             loss_error_meta[name]["K"] = in_features
-            loss_error_meta[name]["x_fpx_configs"] = candidate_fpx_configs[0][0]
-            loss_error_meta[name]["w_fpx_configs"] = candidate_fpx_configs[0][1]
-            if use_bias:
-                loss_error_meta[name]["b_fpx_configs"] = candidate_fpx_configs[0][2]
+            loss_error_meta[name]["fpx_configs"] = candidate_fpx_configs[0]
 
             # [0] for input, [1] for weight, [3] for bias
             fwd_quant_error = [0, 0, 0]
@@ -133,12 +130,8 @@ class _FPXLinear(torch.autograd.Function):
             if ctx.use_bias:
                 bgrad_norm = frob_norm(bgrad)
                 bgrad_numel = bgrad.numel()
-                err_b = get_estimate_error(
-                    ctx.fwd_quant_error[2], bgrad_norm, bgrad_numel
-                )
-            ctx.loss_error_meta[ctx.name]["fwd_loss_err_x"] = err_x
-            ctx.loss_error_meta[ctx.name]["fwd_loss_err_x"] = err_w
-            ctx.loss_error_meta[ctx.name]["fwd_loss_err_x"] = err_b
+                err_b = ctx.fwd_quant_error[2] * bgrad_norm / math.sqrt(bgrad_numel)
+            ctx.loss_error_meta[ctx.name]["fwd_loss_err"] = [err_x, err_w, err_b]
 
             clear_tensor_data(
                 *ctx.fwd_quant_error,

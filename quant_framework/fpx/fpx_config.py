@@ -48,11 +48,9 @@ def prepare_fpx_configs(
     # 3. each quantization in this layer can have different formats
     # 4. for the same number of bits and rowwise/tensorwise, different formats has the same efficiency cost
     # number of bits, tensorwise(False) or rowwise(True), fpx format
-    layer_configs = [
-        # [8, False, ["fp8_e5m2", "fp8_e4m3", "fp8_e3m4"]],
-        [8, False, ["fp8_e5m2", "fp8_e4m3"]],  #  tensorwise
-        # [8, True, ["fp8_e4m3", "fp8_e3m4"]],  # "fp8_e2m5"
-        # [4, True, ["fp4_e2m1"]],
+    tensorwise_layer_configs = [
+        [8, False, ["fp8_e4m3", "fp8_e3m4"]],
+        [4, False, ["fp4_e2m1"]],
     ]
     fwd_layer_configs = [
         [8, True, ["fp8_e4m3", "fp8_e3m4"]],
@@ -70,13 +68,21 @@ def prepare_fpx_configs(
         [None for _ in range(bwd_tensor_nums)],
     ]
 
-    # fwd: x, w, (b); bwd (num_gemms): grad_out
-    for j in range(fwd_tensor_nums):
+    # fwd: x, w, (b)
+    for j in range(2):
         fpx_configs[0][j] = [
             FPXConfig(layer_config[0], fpx_format, layer_config[1])
             for layer_config in fwd_layer_configs
             for fpx_format in layer_config[2]
         ]
+    # for fwd: b, use tensorwise quantization
+    if use_bias:
+        fpx_configs[0][2] = [
+            FPXConfig(layer_config[0], fpx_format, layer_config[1])
+            for layer_config in tensorwise_layer_configs
+            for fpx_format in layer_config[2]
+        ]
+    # for bwd: grad_out
     for j in range(bwd_tensor_nums):
         fpx_configs[1][j] = [
             FPXConfig(layer_config[0], fpx_format, layer_config[1])
