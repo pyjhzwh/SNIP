@@ -568,10 +568,19 @@ def main():
     convert_model_to_fpx(
         model,
         model_args.fpx,
-        fpx_configs=model_args.fpx_config_file,
+        fpx_config_file=model_args.fpx_config_file,
         estimate_quant_error=model_args.estimate_quant_error,
         loss_error_meta=loss_error_meta,
     )
+    if model_args.fpx and model_args.fpx_config_file is not None:
+        # cpy the fpx config file to the output dir
+        save_dir = training_args.output_dir
+        os.makedirs(save_dir, exist_ok=True)
+        file_name = os.path.basename(model_args.fpx_config_file)
+        torch.save(
+            model_args.fpx_config_file,
+            os.path.join(save_dir, file_name),
+        )
 
     # We resize the embeddings only when necessary to avoid index errors. If you are creating a model from scratch
     # on a small vocab and want a smaller embedding size, remove this test.

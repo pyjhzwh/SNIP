@@ -48,14 +48,14 @@ class _FPXLinear(torch.autograd.Function):
         if fpx:
             # fpx both input and weights
             inp = cast_to_fpx_repre_dynamic_scale(
-                inp, fpx_configs[0][0].fpx_format, fpx_configs[0][0].rowwise_quant
+                inp, fpx_configs[0].fpx_format, fpx_configs[0].rowwise_quant
             )
             weight = cast_to_fpx_repre_dynamic_scale(
-                weight, fpx_configs[0][1].fpx_format, fpx_configs[0][1].rowwise_quant
+                weight, fpx_configs[1].fpx_format, fpx_configs[1].rowwise_quant
             )
             if use_bias:
                 bias = cast_to_fpx_repre_dynamic_scale(
-                    bias, fpx_configs[0][2].fpx_format, fpx_configs[0][2].rowwise_quant
+                    bias, fpx_configs[2].fpx_format, fpx_configs[2].rowwise_quant
                 )
 
         if estimate_quant_error:

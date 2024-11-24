@@ -40,28 +40,21 @@ def get_estimate_error(
     return frob_norm(quant_error * grad_norm, dim=dim) / math.sqrt(numel)
 
 
-def get_combined_fpx_configs(fpx_configs: List[List[FPXConfig]]):
+def get_combined_fpx_configs_and_err(
+    fpx_configs: List[List[FPXConfig]], errs: List[torch.Tensor]
+):
     cartesian_product_list = []
-    for element in itertools.product(*fpx_configs):
-        cartesian_product_list.append(element)
-    return cartesian_product_list
-
-
-def get_combined_err(errs: List[torch.Tensor]):
-    """
-    Combine multiple error tensors by computing the Frobenius norm of their sum.
-
-    Args:
-        errs (torch.Tensor): A tensor of shape [n, ...] where n is the number of error tensors to combine.
-
-    Returns:
-        torch.Tensor: A tensor containing the combined errors.
-    """
     combined_errs = []
-    for err_combination in itertools.product(*errs):
+    for config_combination, err_combination in zip(
+        itertools.product(*fpx_configs), itertools.product(*errs)
+    ):
+        # make sure all config_combination has the same bits, if not, skip
+        if len(set([config.bits for config in config_combination])) != 1:
+            continue
+        cartesian_product_list.append(config_combination)
         combined_err = torch.stack(err_combination).pow(2).sum().sqrt()
         combined_errs.append(combined_err)
-    return torch.stack(combined_errs, dim=0)
+    return cartesian_product_list, torch.stack(combined_errs, dim=0)
 
 
 def estimate_matmul_efficiency(M: int, N: int, K: int, num_bits=8):

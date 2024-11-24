@@ -9,8 +9,7 @@ from typing import Any, Dict, List
 
 import torch
 from quant_framework.fpx.estimate_error_utils import (
-    get_combined_fpx_configs,
-    get_combined_err,
+    get_combined_fpx_configs_and_err,
     get_best_fpx_configs,
     get_random_fpx_configs,
     # get_specified_fpx_configs,
@@ -43,13 +42,12 @@ def combine_meta(meta_list: List[Dict[str, Any]]):
     final_meta = {}
     for k, v in combined_meta.items():
         final_meta[k] = {}
+        final_meta[k]["fpx_configs"], final_meta[k]["fwd_loss_err"] = (
+            get_combined_fpx_configs_and_err(v["fpx_configs"], v["fwd_loss_err"])
+        )
         for k_key in v.keys():
-            if k_key == "fpx_configs":
-                combined_fpx_configs = get_combined_fpx_configs(v[k_key])
-                final_meta[k][k_key] = combined_fpx_configs
-            elif k_key == "fwd_loss_err":
-                combined_err = get_combined_err(v[k_key])
-                final_meta[k][k_key] = combined_err
+            if k_key == "fpx_configs" or k_key == "fwd_loss_err":
+                continue
             else:
                 final_meta[k][k_key] = v[k_key]
 
@@ -149,6 +147,7 @@ if __name__ == "__main__":
             overall_meta, loss_budget
         )
         best_fpx_config["efficiency_saving"] = best_efficiency_saving
+        best_fpx_config["estimate_loss_error"] = loss_overall.item()
         torch.save(
             best_fpx_config,
             os.path.join(save_dir, f"best.pt"),
@@ -170,7 +169,7 @@ if __name__ == "__main__":
                 )
             )
             random_fpx_config["efficiency_saving"] = random_efficiency_saving
-            random_fpx_config["estimate_loss_error"] = estimate_loss_error
+            random_fpx_config["estimate_loss_error"] = estimate_loss_error.item()
             # print(
             #     f"random_efficiency_saving: {random_efficiency_saving}, , estimate_loss_error: {estimate_loss_error}, random_fpx_config={random_fpx_config}"
             # )
