@@ -44,6 +44,8 @@ class _FPXLinear(torch.autograd.Function):
         # Cast for native AMP
         inp = cast_if_needed(inp, activation_dtype)
         weight = cast_if_needed(weight, activation_dtype)
+        if use_bias:
+            bias = cast_if_needed(bias, activation_dtype)
 
         if fpx:
             # fpx both input and weights
@@ -53,11 +55,6 @@ class _FPXLinear(torch.autograd.Function):
             weight = cast_to_fpx_repre_dynamic_scale(
                 weight, fpx_configs[1].fpx_format, fpx_configs[1].rowwise_quant
             )
-            if use_bias:
-                bias = cast_to_fpx_repre_dynamic_scale(
-                    bias, fpx_configs[2].fpx_format, fpx_configs[2].rowwise_quant
-                )
-
         if estimate_quant_error:
             loss_error_meta[name] = {}
             loss_error_meta[name]["M"] = inp.shape[0]
@@ -65,8 +62,8 @@ class _FPXLinear(torch.autograd.Function):
             loss_error_meta[name]["K"] = in_features
             loss_error_meta[name]["fpx_configs"] = candidate_fpx_configs[0]
 
-            # [0] for input, [1] for weight, [3] for bias
-            fwd_quant_error = [0, 0, 0]
+            # [0] for input, [1] for weight
+            fwd_quant_error = [0, 0]
             fwd_quant_error[0] = get_quant_error(
                 inp,
                 candidate_fpx_configs[0][0],
@@ -75,11 +72,6 @@ class _FPXLinear(torch.autograd.Function):
                 weight,
                 candidate_fpx_configs[0][1],
             )
-            if use_bias:
-                fwd_quant_error[2] = get_quant_error(
-                    bias,
-                    candidate_fpx_configs[0][2],
-                )
 
         # perform linear operation
         output = torch.nn.functional.linear(inp, weight, bias)
@@ -126,12 +118,7 @@ class _FPXLinear(torch.autograd.Function):
             wgrad_numel = wgrad.shape[-1]
             err_x = get_estimate_error(ctx.fwd_quant_error[0], xgrad_norm, xgrad_numel)
             err_w = get_estimate_error(ctx.fwd_quant_error[1], wgrad_norm, wgrad_numel)
-            err_b = 0.0
-            if ctx.use_bias:
-                bgrad_norm = frob_norm(bgrad)
-                bgrad_numel = bgrad.numel()
-                err_b = ctx.fwd_quant_error[2] * bgrad_norm / math.sqrt(bgrad_numel)
-            ctx.loss_error_meta[ctx.name]["fwd_loss_err"] = [err_x, err_w, err_b]
+            ctx.loss_error_meta[ctx.name]["fwd_loss_err"] = [err_x, err_w]
 
             clear_tensor_data(
                 *ctx.fwd_quant_error,
