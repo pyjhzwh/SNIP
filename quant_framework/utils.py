@@ -1,7 +1,7 @@
 import torch
 from torch import nn
 import transformers
-from transformers import GPT2LMHeadModel
+from transformers import GPT2LMHeadModel, LlamaForCausalLM
 from quant_framework.fpx.fpx_config import FPXConfig
 from quant_framework.module.fpx_linear import FPXLinear
 
@@ -12,6 +12,8 @@ def replace_layer(module: nn.Module, full_name="", replaced_lst=[], **kwargs):
         cur_name = name if full_name == "" else f"{full_name}.{name}"
 
         if isinstance(m, nn.Linear) or isinstance(m, transformers.pytorch_utils.Conv1D):
+            # if torch.distributed.get_rank() == 0:
+            #     print(f"Replacing layer: {cur_name}")
             new_kwargs = {}
             new_kwargs["name"] = cur_name
             new_kwargs["fpx"] = kwargs["fpx"]
@@ -19,23 +21,26 @@ def replace_layer(module: nn.Module, full_name="", replaced_lst=[], **kwargs):
             new_kwargs["loss_error_meta"] = kwargs["loss_error_meta"]
             if kwargs["fpx_configs"] is not None:
                 new_kwargs["fpx_configs"] = kwargs["fpx_configs"][cur_name]
-            else:
+            elif kwargs["fp8_layer"] == "all" or kwargs["fp8_layer"] == cur_name:
                 new_kwargs["fpx_configs"] = [
-                    FPXConfig(8, "fp8_e4m3", False) for _ in range(3)
+                    FPXConfig(8, "fp8_e4m3", False) for _ in range(2)
                 ]
-                # [FPXConfig(8, "fp8_e4m3", False)],
+            else:  # no fpx_configs, set fpx to False
+                new_kwargs["fpx"] = False
+                new_kwargs["fpx_configs"] = None
 
             if isinstance(m, nn.Linear):
                 new_kwargs["in_features"] = m.in_features
                 new_kwargs["out_features"] = m.out_features
                 new_kwargs["bias"] = m.bias
-                new_kwargs["device"] = m.device
-                new_kwargs["dtype"] = m.dtype
+                new_kwargs["device"] = m.weight.device
+                new_kwargs["dtype"] = m.weight.dtype
                 dst_layer = FPXLinear(**new_kwargs)
                 # copy weights and bias from m to dst_layer
                 with torch.no_grad():
                     dst_layer.weight.copy_(m.weight)
-                    dst_layer.bias.copy_(m.bias)
+                    if m.bias is not None:
+                        dst_layer.bias.copy_(m.bias)
                 setattr(module, name, dst_layer)
                 replaced_lst.append(cur_name)
             elif isinstance(m, transformers.pytorch_utils.Conv1D):
@@ -62,10 +67,13 @@ def convert_model_to_fpx(
     fpx_config_file=None,
     estimate_quant_error=False,
     loss_error_meta=None,
+    fp8_layer=None,
 ) -> None:
 
     if isinstance(model, GPT2LMHeadModel):
         model_roi = model.transformer.h
+    elif isinstance(model, LlamaForCausalLM):
+        model_roi = model.model.layers
     else:
         model_roi = model
     fpx_configs = None
@@ -79,6 +87,7 @@ def convert_model_to_fpx(
         fpx_configs=fpx_configs,
         estimate_quant_error=estimate_quant_error,
         loss_error_meta=loss_error_meta,
+        fp8_layer=fp8_layer,
     )
     # print(f"Replaced layers: {replaced_lst}")
     # print(model)
