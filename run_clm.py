@@ -184,6 +184,12 @@ class ModelArguments:
             "help": "Enable estimation of quantization error to loss and gradient"
         },
     )
+    fp8_layer: Optional[str] = field(
+        default=None,
+        metadata={
+            "help": "Enable FP8 quantization for the specified layer, the remaining layer use bf16"
+        },
+    )
 
     def __post_init__(self):
         if self.config_overrides is not None and (
@@ -571,6 +577,7 @@ def main():
         fpx_config_file=model_args.fpx_config_file,
         estimate_quant_error=model_args.estimate_quant_error,
         loss_error_meta=loss_error_meta,
+        fp8_layer=model_args.fp8_layer,
     )
     if model_args.fpx and model_args.fpx_config_file is not None:
         # cpy the fpx config file to the output dir
@@ -702,7 +709,9 @@ def main():
                     load_from_cache_file=not data_args.overwrite_cache,
                     desc=f"Grouping texts in chunks of {block_size}",
                 )
-                lm_datasets.save_to_disk(f"{data_args.dataset_name}/grouped")
+                lm_datasets.save_to_disk(
+                    f"{data_args.dataset_name}/grouped_{block_size}"
+                )
             else:
                 lm_datasets = tokenized_datasets.map(
                     group_texts,
