@@ -451,6 +451,7 @@ def fpx_to_bf16_fake_quant(
 
     return result
 
+
 def fp32_to_fp8_e5m2_fake_quant(
     x: torch.Tensor,
 ) -> torch.Tensor:
@@ -542,6 +543,8 @@ def fp32_to_fp8_e5m2_fake_quant(
     sign_lp = sign_lp & sign_0s
     x = x | sign_lp
     return x.to(out_type)
+
+
 def fp8_e5m2_to_fp32_fake_quant(
     x: torch.Tensor,
 ) -> torch.Tensor:
@@ -605,6 +608,7 @@ def fp8_e5m2_to_fp32_fake_quant(
     result = result | sign_fp32
     result = result.view(torch.float32)
     return result
+
 
 def bf16_to_fp8_e5m2_fake_quant(
     x: torch.Tensor,
@@ -696,6 +700,8 @@ def bf16_to_fp8_e5m2_fake_quant(
     sign_lp = sign_lp & sign_0s
     x = x | sign_lp
     return x.to(out_type)
+
+
 def fp8_e5m2_to_bf16_fake_quant(
     x: torch.Tensor,
 ) -> torch.Tensor:
