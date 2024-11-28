@@ -210,18 +210,11 @@ def get_best_fpx_configs(
 
 def init_layer_configs(
     len_layers: int,
-    use_bias: bool,
     x_fpx_config: FPXConfig,
     w_fpx_config: FPXConfig,
-    b_fpx_config: FPXConfig,
 ):
 
-    if not use_bias:
-        layer_configs = [(x_fpx_config, w_fpx_config) for _ in range(len_layers)]
-    else:
-        layer_configs = [
-            (x_fpx_config, w_fpx_config, b_fpx_config) for _ in range(len_layers)
-        ]
+    layer_configs = [(x_fpx_config, w_fpx_config) for _ in range(len_layers)]
     return layer_configs
 
 
@@ -241,7 +234,6 @@ def get_random_fpx_configs(
     loss_error_meta: Dict[str, Any],
     target_efficiency_saving=0.0,
     seed=None,
-    use_bias=True,
 ):
     """
     given the target efficiency saving, random assign fp8 and fp4 to every layer
@@ -262,10 +254,8 @@ def get_random_fpx_configs(
 
     layer_configs = init_layer_configs(
         len(layer_names),
-        use_bias=use_bias,
         x_fpx_config=FPXConfig(8, "fp8_e3m4", True),
         w_fpx_config=FPXConfig(8, "fp8_e3m4", True),
-        b_fpx_config=FPXConfig(8, "fp8_e3m4", False),
     )
 
     layer_order = list(range(len(layer_names)))
@@ -277,7 +267,6 @@ def get_random_fpx_configs(
         layer_configs[original_layer_id] = (
             FPXConfig(4, "fp4_e2m1", True),
             FPXConfig(4, "fp4_e2m1", True),
-            FPXConfig(4, "fp4_e2m1", False),
         )
         dic = loss_error_meta[layer_names[original_layer_id]]
         cur_effi_saving += estimate_matmul_efficiency(dic["M"], dic["N"], dic["K"])
