@@ -93,6 +93,12 @@ class ModelArguments:
             + ", ".join(MODEL_TYPES)
         },
     )
+    resume_checkpoint: Optional[str] = field(
+        default=None,
+        metadata={
+            "help": "Path to a checkpoint to resume training from. It will copy the model and optimizer states to the output_dir."
+        },
+    )
     config_overrides: Optional[str] = field(
         default=None,
         metadata={
@@ -373,6 +379,12 @@ def main():
 
     # Detecting last checkpoint.
     last_checkpoint = None
+
+    if model_args.resume_checkpoint is not None:
+        os.makedirs(training_args.output_dir, exist_ok=True)
+        # copy the resume_checkpoint directory to the output_dir
+        os.system(f"cp -r {model_args.resume_checkpoint} {training_args.output_dir}")
+
     if (
         os.path.isdir(training_args.output_dir)
         and training_args.do_train
