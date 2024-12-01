@@ -23,11 +23,11 @@ def replace_layer(module: nn.Module, full_name="", replaced_lst=[], **kwargs):
                 new_kwargs["fpx_configs"] = kwargs["fpx_configs"][cur_name]
             elif kwargs["fp8_layer"] == "all" or kwargs["fp8_layer"] == cur_name:
                 new_kwargs["fpx_configs"] = [
-                    FPXConfig(8, "fp8_e4m3", True) for _ in range(2)
+                    FPXConfig(8, "fp8_e4m3", True) for _ in range(3)
                 ]
             elif kwargs["fp4_layer"] == "all" or kwargs["fp4_layer"] == cur_name:
                 new_kwargs["fpx_configs"] = [
-                    FPXConfig(4, "fp4_e2m1", True) for _ in range(2)
+                    FPXConfig(4, "fp4_e2m1", True) for _ in range(3)
                 ]
             else:  # no fpx_configs, set fpx to False
                 new_kwargs["fpx"] = False

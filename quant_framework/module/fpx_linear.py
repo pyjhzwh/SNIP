@@ -49,12 +49,14 @@ class _FPXLinear(torch.autograd.Function):
 
         if fpx:
             # fpx both input and weights
-            inp = cast_to_fpx_repre_dynamic_scale(
+            fpx_inp = cast_to_fpx_repre_dynamic_scale(
                 inp, fpx_configs[0].fpx_format, fpx_configs[0].rowwise_quant
             )
-            weight = cast_to_fpx_repre_dynamic_scale(
+            fpx_weight = cast_to_fpx_repre_dynamic_scale(
                 weight, fpx_configs[1].fpx_format, fpx_configs[1].rowwise_quant
             )
+            inp.data.copy_(fpx_inp.data)
+            weight.data.copy_(fpx_weight.data)
         if estimate_quant_error:
             loss_error_meta[name] = {}
             loss_error_meta[name]["M"] = inp.shape[0]
@@ -98,10 +100,16 @@ class _FPXLinear(torch.autograd.Function):
     ) -> Tuple[Union[torch.Tensor, None], ...]:
         inp, weight = ctx.saved_tensors
 
-        # TODO: fpx grad_output
         grad_output = grad_outputs[0]
         grad_output_shape = grad_output.shape
         grad_output = grad_output.view((-1, grad_output_shape[-1]))
+        if ctx.fpx:
+            fpx_grad_output = cast_to_fpx_repre_dynamic_scale(
+                grad_output,
+                ctx.fpx_configs[2].fpx_format,
+                ctx.fpx_configs[2].rowwise_quant,
+            )
+            grad_output.data.copy_(fpx_grad_output.data)
 
         # Compute gradients
         xgrad = wgrad = bgrad = None
