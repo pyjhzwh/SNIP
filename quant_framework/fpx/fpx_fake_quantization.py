@@ -46,16 +46,16 @@ def cast_to_fpx_repre_dynamic_scale(
     scale_inv = 1.0 / scale
 
     # cast to fpx, then cast back to original dtype
-    x_fpx = x * scale
+    x = x * scale
     ebits, mbits = FPX_TYPE[fpx_scheme]
     if x.dtype == torch.float32:
-        x_fpx = fp32_to_fpx_fake_quant(x_fpx, ebits, mbits)
+        x_fpx = fp32_to_fpx_fake_quant(x, ebits, mbits)
         x_fpx_fp32 = fpx_to_fp32_fake_quant(x_fpx, ebits, mbits)
         x_fpx_fp32 = x_fpx_fp32 * scale_inv
         x_fpx_repre = x_fpx_fp32.to(x_in_dtype)
         del x_fpx, x_fpx_fp32
     elif x.dtype == torch.bfloat16:
-        x_fpx = bf16_to_fpx_fake_quant(x_fpx, ebits, mbits)
+        x_fpx = bf16_to_fpx_fake_quant(x, ebits, mbits)
         x_fpx_bf16 = fpx_to_bf16_fake_quant(x_fpx, ebits, mbits)
         x_fpx_bf16 = x_fpx_bf16 * scale_inv
         x_fpx_repre = x_fpx_bf16.to(x_in_dtype)

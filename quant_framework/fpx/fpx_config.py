@@ -60,26 +60,22 @@ def prepare_fpx_configs(
         [8, True, ["fp8_e5m2", "fp8_e4m3"]],
         [4, True, ["fp4_e2m1"]],
     ]
+    fp8_e4m3_tensorwise_layer_configs = [
+        [8, False, ["fp8_e4m3"]],
+    ]
 
-    fwd_tensor_nums = 2 + int(use_bias)
+    fwd_tensor_nums = 2
     bwd_tensor_nums = 1
     fpx_configs = [
         [None for _ in range(fwd_tensor_nums)],
         [None for _ in range(bwd_tensor_nums)],
     ]
 
-    # fwd: x, w, (b)
+    # fwd: x, w
     for j in range(2):
         fpx_configs[0][j] = [
             FPXConfig(layer_config[0], fpx_format, layer_config[1])
             for layer_config in fwd_layer_configs
-            for fpx_format in layer_config[2]
-        ]
-    # for fwd: b, use tensorwise quantization
-    if use_bias:
-        fpx_configs[0][2] = [
-            FPXConfig(layer_config[0], fpx_format, layer_config[1])
-            for layer_config in tensorwise_layer_configs
             for fpx_format in layer_config[2]
         ]
     # for bwd: grad_out

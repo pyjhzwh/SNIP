@@ -196,6 +196,12 @@ class ModelArguments:
             "help": "Enable FP8 quantization for the specified layer, the remaining layer use bf16"
         },
     )
+    fp4_layer: Optional[str] = field(
+        default=None,
+        metadata={
+            "help": "Enable FP4 quantization for the specified layer, the remaining layer use bf16"
+        },
+    )
 
     def __post_init__(self):
         if self.config_overrides is not None and (
@@ -203,6 +209,10 @@ class ModelArguments:
         ):
             raise ValueError(
                 "--config_overrides can't be used in combination with --config_name or --model_name_or_path"
+            )
+        if self.fp8_layer is not None and self.fp4_layer is not None:
+            raise ValueError(
+                "--fp8_layer and --fp4_layer can't be used at the same time"
             )
 
 
@@ -590,6 +600,7 @@ def main():
         estimate_quant_error=model_args.estimate_quant_error,
         loss_error_meta=loss_error_meta,
         fp8_layer=model_args.fp8_layer,
+        fp4_layer=model_args.fp4_layer,
     )
     if model_args.fpx and model_args.fpx_config_file is not None:
         # cpy the fpx config file to the output dir
