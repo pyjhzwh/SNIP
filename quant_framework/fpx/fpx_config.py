@@ -66,25 +66,27 @@ def prepare_fpx_configs(
 
     fwd_tensor_nums = 2
     bwd_tensor_nums = 1
-    fpx_configs = [
-        [None for _ in range(fwd_tensor_nums)],
-        [None for _ in range(bwd_tensor_nums)],
-    ]
+    fpx_configs = [] #[None for _ in range(fwd_tensor_nums+bwd_tensor_nums)],
+    
 
     # fwd: x, w
-    for j in range(2):
-        fpx_configs[0][j] = [
-            FPXConfig(layer_config[0], fpx_format, layer_config[1])
-            for layer_config in fwd_layer_configs
-            for fpx_format in layer_config[2]
-        ]
+    for j in range(fwd_tensor_nums):
+        fpx_configs.append(
+            [
+                FPXConfig(layer_config[0], fpx_format, layer_config[1])
+                for layer_config in fwd_layer_configs
+                for fpx_format in layer_config[2]
+            ]
+        )
     # for bwd: grad_out
     for j in range(bwd_tensor_nums):
-        fpx_configs[1][j] = [
-            FPXConfig(layer_config[0], fpx_format, layer_config[1])
-            for layer_config in bwd_layer_configs
-            for fpx_format in layer_config[2]
-        ]
+        fpx_configs.append(
+            [
+                FPXConfig(layer_config[0], fpx_format, layer_config[1])
+                for layer_config in bwd_layer_configs
+                for fpx_format in layer_config[2]
+            ]
+        )
 
     return fpx_configs
 
