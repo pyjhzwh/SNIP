@@ -48,7 +48,6 @@ from transformers import (
     default_data_collator,
     is_torch_xla_available,
     set_seed,
-    LlamaForCausalLM,
 )
 from transformers.testing_utils import CaptureLogger
 from transformers.trainer_utils import get_last_checkpoint
@@ -856,7 +855,11 @@ def main():
         optimizers=(optimizer, None),
     )
     trainer.add_callback(
-        DumpEstErrorMetaCallback(model_args.estimate_quant_error, loss_error_meta)
+        DumpEstErrorMetaCallback(
+            model_args.estimate_quant_error,
+            model_args.collect_optimizer_stats,
+            loss_error_meta,
+        )
     )
 
     # Training
@@ -881,34 +884,6 @@ def main():
         trainer.log_metrics("train", metrics)
         trainer.save_metrics("train", metrics)
         trainer.save_state()
-
-    # process loss_err_meta["wgrad2weight_err_frac"], only add wgrad2weight_err_frac to the layer with name in loss_err_meta
-    if model_args.estimate_quant_error and model_args.collect_optimizer_stats:
-        optimizer_grouped_parameters_name = [
-            [
-                n
-                for n, p in model.named_parameters()
-                if (n in decay_parameters and p.requires_grad)
-            ],
-            [
-                n
-                for n, p in model.named_parameters()
-                if (n not in decay_parameters and p.requires_grad)
-            ],
-        ]
-        for group_i, group in enumerate(optimizer_grouped_parameters_name):
-            for name_i, name in enumerate(group):
-                name_strs = name.split(".")[:-1]  # remove the .weight or .bias
-                if isinstance(model, LlamaForCausalLM):
-                    # model_roi = model.model.layers
-                    # remove the model.layers from key
-                    name_strs = name_strs[2:]
-                key = ".".join(name_strs)
-                if key in loss_error_meta:
-                    loss_error_meta[key]["wgrad2weight_err_frac"] = loss_error_meta[
-                        "wgrad2weight_err_frac"
-                    ][group_i][name_i]
-        loss_error_meta.pop("wgrad2weight_err_frac")
 
     # Evaluation
     # if training_args.do_eval:
