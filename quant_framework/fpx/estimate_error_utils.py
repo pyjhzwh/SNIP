@@ -163,7 +163,7 @@ def knapsack_multi_choice_ILP(v, w, W, time_limit=None):
         raise RuntimeError("No feasible solution found")
 
 
-def get_best_fpx_configs(
+def get_best_fpx_configs_given_loss_budget(
     loss_error_meta: Dict[str, Any],
     loss_difference_budget: float = 0.01,
     pp_size: int = 1,  # pipeline parallelism
@@ -205,6 +205,51 @@ def get_best_fpx_configs(
         best_layer_config,
         loss_error_of_sol,
         best_efficiency_saving / baseline_efficiency,
+    )
+
+def get_best_fpx_configs_given_efficiency_budget(
+    loss_error_meta: Dict[str, Any],
+    efficiency_budget: float = 0.01,
+):
+    """
+    find the optimal fpx setting that minimize loss_error given the constraint on efficiency
+    efficiency_budget: the target efficiency saving, the efficiency saving is defined as the fraction of fp4 gemms over the total gemms (fp8)
+    """
+
+    (
+        layer_names,
+        layer_configs,
+        layer_efficiency_saving,
+        layer_loss_err,
+        baseline_efficiency,
+    ) = extract_efficiency_and_loss_from_meta(loss_error_meta)
+
+    target_efficiency = baseline_efficiency * efficiency_budget
+    time_limit_mlip = 30.0
+    layer_efficiency_saving = np.array(layer_efficiency_saving)
+    layer_loss_err = np.array(layer_loss_err)
+    # minimize loss error while satisfying target efficiency budget
+    solution, efficiency_saving_of_sol, best_loss_error = knapsack_multi_choice_ILP(
+        -layer_loss_err,  # minimize loss error needs -, since milp maximizes the target
+        -layer_efficiency_saving, # sum_{i,k}(w_{i,j} x_{i,j}) >= W <=> -sum_{i,k}(w_{i,j} x_{i,j}) <= -W
+        -target_efficiency,
+        time_limit=time_limit_mlip,
+    )
+    best_loss_error = -best_loss_error
+    efficiency_saving_of_sol = -efficiency_saving_of_sol
+    # convert 1-hot to index
+    solution_idx = np.argmax(solution, axis=1)
+    # best fpx configs per layer
+    best_layer_config = {}
+    for sol_idx, layer_name, layer_config in zip(
+        solution_idx, layer_names, layer_configs
+    ):
+        best_layer_config[layer_name] = layer_config[sol_idx]
+
+    return (
+        best_layer_config,
+        best_loss_error,
+        efficiency_saving_of_sol / baseline_efficiency,
     )
 
 
