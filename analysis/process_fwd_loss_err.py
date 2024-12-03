@@ -104,7 +104,7 @@ if __name__ == "__main__":
             )
             sys.exit(1)
 
-    parent_dir_path = "/data3/panyj/llm_output/gpt2_estimate_quant_error"
+    parent_dir_path = "/data3/panyj/llm_output/llama3_1b_est_err_1k"
     meta_dir_path = os.path.join(parent_dir_path, "loss_error_meta")
     meta_list = []
     for file in os.listdir(meta_dir_path):
