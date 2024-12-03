@@ -48,6 +48,7 @@ from transformers import (
     default_data_collator,
     is_torch_xla_available,
     set_seed,
+    LlamaForCausalLM,
 )
 from transformers.testing_utils import CaptureLogger
 from transformers.trainer_utils import get_last_checkpoint
@@ -211,11 +212,15 @@ class ModelArguments:
     )
     add_noise: int = field(
         default=0,
-        metadata={"help": "Add noise to the ygrad of the specified layer. Default is 0, no noise. Set positive integer to add noise."},
+        metadata={
+            "help": "Add noise to the ygrad of the specified layer. Default is 0, no noise. Set positive integer to add noise."
+        },
     )
     add_noise_layer_name: Optional[str] = field(
         default=None,
-        metadata={"help": "Add noise to the ygrad of the specified layer. Default is None, no noise. Set the layer name to add noise."},
+        metadata={
+            "help": "Add noise to the ygrad of the specified layer. Default is None, no noise. Set the layer name to add noise."
+        },
     )
     collect_optimizer_stats: bool = field(
         default=False,
@@ -797,20 +802,23 @@ def main():
             preds = preds[:, :-1].reshape(-1)
             return metric.compute(predictions=preds, references=labels)
 
-
     # create optimizer ...
     decay_parameters = get_parameter_names(model, ALL_LAYERNORM_LAYERS)
     decay_parameters = [name for name in decay_parameters if "bias" not in name]
     optimizer_grouped_parameters = [
         {
             "params": [
-                p for n, p in model.named_parameters() if (n in decay_parameters and p.requires_grad)
+                p
+                for n, p in model.named_parameters()
+                if (n in decay_parameters and p.requires_grad)
             ],
             "weight_decay": training_args.weight_decay,
         },
         {
             "params": [
-                p for n, p in model.named_parameters() if (n not in decay_parameters and p.requires_grad)
+                p
+                for n, p in model.named_parameters()
+                if (n not in decay_parameters and p.requires_grad)
             ],
             "weight_decay": 0.0,
         },
@@ -822,10 +830,9 @@ def main():
         "betas": (training_args.adam_beta1, training_args.adam_beta2),
         "eps": training_args.adam_epsilon,
         "collect_stats": model_args.collect_optimizer_stats,
-        "loss_err_meta": loss_error_meta,
-        }
+        "loss_error_meta": loss_error_meta,
+    }
     optimizer = optimizer_cls(optimizer_grouped_parameters, **optimizer_kwargs)
-
 
     # Initialize our Trainer
     trainer = Trainer(
@@ -874,6 +881,34 @@ def main():
         trainer.log_metrics("train", metrics)
         trainer.save_metrics("train", metrics)
         trainer.save_state()
+
+    # process loss_err_meta["wgrad2weight_err_frac"], only add wgrad2weight_err_frac to the layer with name in loss_err_meta
+    if model_args.estimate_quant_error and model_args.collect_optimizer_stats:
+        optimizer_grouped_parameters_name = [
+            [
+                n
+                for n, p in model.named_parameters()
+                if (n in decay_parameters and p.requires_grad)
+            ],
+            [
+                n
+                for n, p in model.named_parameters()
+                if (n not in decay_parameters and p.requires_grad)
+            ],
+        ]
+        for group_i, group in enumerate(optimizer_grouped_parameters_name):
+            for name_i, name in enumerate(group):
+                name_strs = name.split(".")[:-1]  # remove the .weight or .bias
+                if isinstance(model, LlamaForCausalLM):
+                    # model_roi = model.model.layers
+                    # remove the model.layers from key
+                    name_strs = name_strs[2:]
+                key = ".".join(name_strs)
+                if key in loss_error_meta:
+                    loss_error_meta[key]["wgrad2weight_err_frac"] = loss_error_meta[
+                        "wgrad2weight_err_frac"
+                    ][group_i][name_i]
+        loss_error_meta.pop("wgrad2weight_err_frac")
 
     # Evaluation
     # if training_args.do_eval:
