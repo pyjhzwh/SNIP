@@ -14,11 +14,11 @@ def replace_layer(module: nn.Module, full_name="", replaced_lst=[], **kwargs):
         if isinstance(m, nn.Linear) or isinstance(m, transformers.pytorch_utils.Conv1D):
             # if torch.distributed.get_rank() == 0:
             #     print(f"Replacing layer: {cur_name}")
-            new_kwargs = {}
+            new_kwargs = kwargs.copy()
             new_kwargs["name"] = cur_name
-            new_kwargs["fpx"] = kwargs["fpx"]
-            new_kwargs["estimate_quant_error"] = kwargs["estimate_quant_error"]
-            new_kwargs["loss_error_meta"] = kwargs["loss_error_meta"]
+            # new_kwargs["fpx"] = kwargs["fpx"]
+            # new_kwargs["estimate_quant_error"] = kwargs["estimate_quant_error"]
+            # new_kwargs["loss_error_meta"] = kwargs["loss_error_meta"]
             if kwargs["fpx_configs"] is not None:
                 new_kwargs["fpx_configs"] = kwargs["fpx_configs"][cur_name]
             elif kwargs["fp8_layer"] == "all" or kwargs["fp8_layer"] == cur_name:
@@ -32,6 +32,8 @@ def replace_layer(module: nn.Module, full_name="", replaced_lst=[], **kwargs):
             else:  # no fpx_configs, set fpx to False
                 new_kwargs["fpx"] = False
                 new_kwargs["fpx_configs"] = None
+            new_kwargs.pop("fp8_layer", None)
+            new_kwargs.pop("fp4_layer", None)
 
             if isinstance(m, nn.Linear):
                 new_kwargs["in_features"] = m.in_features
@@ -73,6 +75,7 @@ def convert_model_to_fpx(
     loss_error_meta=None,
     fp8_layer=None,
     fp4_layer=None,
+    **kwargs,
 ) -> None:
 
     if isinstance(model, GPT2LMHeadModel):
@@ -94,6 +97,7 @@ def convert_model_to_fpx(
         loss_error_meta=loss_error_meta,
         fp8_layer=fp8_layer,
         fp4_layer=fp4_layer,
+        **kwargs,
     )
     # print(f"Replaced layers: {replaced_lst}")
     # print(model)

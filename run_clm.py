@@ -53,8 +53,11 @@ from transformers.testing_utils import CaptureLogger
 from transformers.trainer_utils import get_last_checkpoint
 from transformers.utils import check_min_version, send_example_telemetry
 from transformers.utils.versions import require_version
-from quant_framework.utils import convert_model_to_fpx
+from quant_framework.convert_layer import convert_model_to_fpx
 from quant_framework.training.trainer_callback import DumpEstErrorMetaCallback
+from quant_framework.training.optimizer import AdamWCollectStats
+from transformers.trainer_pt_utils import get_parameter_names
+from transformers.pytorch_utils import ALL_LAYERNORM_LAYERS
 
 
 # Will error if the minimal version of Transformers is not installed. Remove at your own risks.
@@ -201,6 +204,22 @@ class ModelArguments:
         metadata={
             "help": "Enable FP4 quantization for the specified layer, the remaining layer use bf16"
         },
+    )
+    save_grad: bool = field(
+        default=False,
+        metadata={"help": "Save the gradient of xgrad and wgrad"},
+    )
+    add_noise: int = field(
+        default=0,
+        metadata={"help": "Add noise to the ygrad of the specified layer. Default is 0, no noise. Set positive integer to add noise."},
+    )
+    add_noise_layer_name: Optional[str] = field(
+        default=None,
+        metadata={"help": "Add noise to the ygrad of the specified layer. Default is None, no noise. Set the layer name to add noise."},
+    )
+    collect_optimizer_stats: bool = field(
+        default=False,
+        metadata={"help": "Collect optimizer stats"},
     )
 
     def __post_init__(self):
@@ -601,6 +620,9 @@ def main():
         loss_error_meta=loss_error_meta,
         fp8_layer=model_args.fp8_layer,
         fp4_layer=model_args.fp4_layer,
+        save_grad=model_args.save_grad,
+        add_noise=model_args.add_noise,
+        add_noise_layer_name=model_args.add_noise_layer_name,
     )
     if model_args.fpx and model_args.fpx_config_file is not None:
         # cpy the fpx config file to the output dir
@@ -775,6 +797,36 @@ def main():
             preds = preds[:, :-1].reshape(-1)
             return metric.compute(predictions=preds, references=labels)
 
+
+    # create optimizer ...
+    decay_parameters = get_parameter_names(model, ALL_LAYERNORM_LAYERS)
+    decay_parameters = [name for name in decay_parameters if "bias" not in name]
+    optimizer_grouped_parameters = [
+        {
+            "params": [
+                p for n, p in model.named_parameters() if (n in decay_parameters and p.requires_grad)
+            ],
+            "weight_decay": training_args.weight_decay,
+        },
+        {
+            "params": [
+                p for n, p in model.named_parameters() if (n not in decay_parameters and p.requires_grad)
+            ],
+            "weight_decay": 0.0,
+        },
+    ]
+
+    optimizer_cls = AdamWCollectStats
+    optimizer_kwargs = {
+        "lr": training_args.learning_rate,
+        "betas": (training_args.adam_beta1, training_args.adam_beta2),
+        "eps": training_args.adam_epsilon,
+        "collect_stats": model_args.collect_optimizer_stats,
+        "loss_err_meta": loss_error_meta,
+        }
+    optimizer = optimizer_cls(optimizer_grouped_parameters, **optimizer_kwargs)
+
+
     # Initialize our Trainer
     trainer = Trainer(
         model=model,
@@ -794,6 +846,7 @@ def main():
             if training_args.do_eval and not is_torch_xla_available()
             else None
         ),
+        optimizers=(optimizer, None),
     )
     trainer.add_callback(
         DumpEstErrorMetaCallback(model_args.estimate_quant_error, loss_error_meta)
