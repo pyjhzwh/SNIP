@@ -148,6 +148,11 @@ class _FPXLinear(torch.autograd.Function):
                 grad_output,
                 ctx.candidate_fpx_configs[2],
             )
+            bwd_quant_error_colwise = get_quant_error(
+                grad_output,
+                ctx.candidate_fpx_configs[2],
+                dim=0,
+            )
 
         if ctx.add_noise > 0 and ctx.name == ctx.add_noise_layer_name:
             generator = torch.Generator(device=grad_output.device)
@@ -200,19 +205,58 @@ class _FPXLinear(torch.autograd.Function):
             xgrad_numel = xgrad.shape[-1]
             wgrad_norm = frob_norm(wgrad, dim=-1)
             wgrad_numel = wgrad.shape[-1]
-            err_x = get_estimate_error(ctx.fwd_quant_error[0], xgrad_norm, xgrad_numel)
-            err_w = get_estimate_error(ctx.fwd_quant_error[1], wgrad_norm, wgrad_numel)
-            ctx.loss_error_meta[ctx.name]["fwd_loss_err"] = [err_x, err_w]
+            loss_err_x = get_estimate_error(
+                ctx.fwd_quant_error[0], xgrad_norm, xgrad_numel
+            )
+            loss_err_w = get_estimate_error(
+                ctx.fwd_quant_error[1], wgrad_norm, wgrad_numel
+            )
+            ctx.loss_error_meta[ctx.name]["fwd_loss_err"] = [loss_err_x, loss_err_w]
             ctx.loss_error_meta[ctx.name]["bwd_quant_err"] = frob_norm(
                 bwd_quant_error, dim=-1
             )
             ctx.loss_error_meta[ctx.name]["frob_norm"].extend(
                 [frob_norm(grad_output), frob_norm(wgrad_norm)]
             )
+            # reduction dimension better estimation for xgrad error
+            frob_norm_grad_output_colwise = frob_norm(grad_output, dim=0)
+            frob_norm_grad_output_rowwise = frob_norm(grad_output, dim=1)
+            xgrad_err_due_to_w = get_estimate_error(
+                frob_norm_grad_output_colwise,
+                ctx.fwd_quant_error[1],  # frob_norm(w_err, dim=1)
+                1,
+            )
+            xgrad_err_due_to_ygrad = get_estimate_error(
+                bwd_quant_error_colwise,
+                frob_norm(weight, dim=1),
+                1,
+            )
+            ctx.loss_error_meta[ctx.name]["xgrad_err"] = [
+                xgrad_err_due_to_w,
+                xgrad_err_due_to_ygrad,
+            ]
+            # reduction dimension better estimation for wgrad error
+            wgrad_err_due_to_x = get_estimate_error(
+                frob_norm_grad_output_rowwise,
+                ctx.fwd_quant_error[0],  # frob_norm(x_err, dim=1)
+                1,
+            )
+            wgrad_err_due_to_ygrad = get_estimate_error(
+                bwd_quant_error,
+                frob_norm(inp, dim=1),
+                1,
+            )
+            ctx.loss_error_meta[ctx.name]["wgrad_err"] = [
+                wgrad_err_due_to_x,
+                wgrad_err_due_to_ygrad,
+            ]
 
             clear_tensor_data(
                 *ctx.fwd_quant_error,
                 bwd_quant_error,
+                bwd_quant_error_colwise,
+                frob_norm_grad_output_colwise,
+                frob_norm_grad_output_rowwise,
             )
 
         return (

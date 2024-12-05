@@ -196,32 +196,17 @@ for layer_idx in range(num_layers):
             xgrad2ygrad_last_layer_err_frac = frob_norm_w_last_layer / math.sqrt(
                 N_last_layer
             )
-            xgrad_err_due_to_loss_err = (
-                cur_layer_last_ygrad_err
-                * xgrad2ygrad_last_layer_err_frac
-                * xgrad_cur_layer_div_xgrad_last_layer
-            )
-            # ygrad_err_due_to_loss_err = (
-            #     xgrad_err_due_to_loss_err * math.sqrt(N) / frob_norm_w
-            # )
-            # ygrad_err = (ygrad_err.pow(2) + ygrad_err_due_to_loss_err.pow(2)).sqrt()
 
-            # xgrad = w * ygrad
-            cur_xgrad_error_due_to_w = frob_norm_ygrad * w_err / math.sqrt(N)
-            cur_xgrad_error_due_to_ygrad = frob_norm_w * ygrad_err / math.sqrt(N)
+            xgrad_err_due_to_w, xgrad_err_due_to_ygrad = meta_list[r][key]["xgrad_err"]
+            wgrad_err_due_to_x, wgrad_err_due_to_ygrad = meta_list[r][key]["wgrad_err"]
             cur_xgrad_error = torch.sqrt(
-                cur_xgrad_error_due_to_w.pow(2) + cur_xgrad_error_due_to_ygrad.pow(2)
+                xgrad_err_due_to_w[None, :, None].pow(2)
+                + xgrad_err_due_to_ygrad[None, None, :].pow(2)
             )
-            cur_xgrad_error = cur_xgrad_error + xgrad_err_due_to_loss_err
-
-            # wgrad = x * ygrad
-            cur_wgrad_error_due_to_x = frob_norm_ygrad * x_err / math.sqrt(M)
-            cur_wgrad_error_due_to_ygrad = frob_norm_x * ygrad_err / math.sqrt(M)
             cur_wgrad_error = torch.sqrt(
-                cur_wgrad_error_due_to_x.pow(2) + cur_wgrad_error_due_to_ygrad.pow(2)
+                wgrad_err_due_to_x[:, None, None].pow(2)
+                + wgrad_err_due_to_ygrad[None, None, :].pow(2)
             )
-            # print(f"cur_xgrad_error: {cur_xgrad_error[0][0][0]:.4e}")
-            # print(f"cur_wgrad_error: {cur_wgrad_error[0][0][0]:.4e}")
 
             total_wgrad_error = total_wgrad_error + cur_wgrad_error
             cur_w_error = (
@@ -369,4 +354,3 @@ for layer_idx in range(num_layers):
 print(cartesian_product_list[1])
 for k, v in total_wgrad_error_dict.items():
     print(f"{k} total_wgrad_error={v[1]}, total_w_error={total_w_error_dict[k][1]}")
-# print(total_wgrad_error_dict)
