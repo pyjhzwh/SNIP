@@ -95,6 +95,19 @@ class _FPXLinear(torch.autograd.Function):
         output = torch.nn.functional.linear(inp, weight, bias)
         output = output.view(-1, *inp_shape[1:-1], out_features)
 
+        if add_noise > 0 and name == add_noise_layer_name:
+            # add noise to output to see the impact to loss, and the impact to grad_output of the last layer
+            generator = torch.Generator(device=output.device)
+            generator.manual_seed(add_noise)
+            noise = torch.normal(
+                1,
+                0.01,
+                generator=generator,
+                size=output.shape,
+                device=output.device,
+            )
+            output.data.copy_(output * noise)
+
         # store for backward
         ctx.save_for_backward(inp, weight)
         ctx.inp_shape = inp_shape
@@ -122,7 +135,7 @@ class _FPXLinear(torch.autograd.Function):
         grad_output = grad_outputs[0]
         grad_output_shape = grad_output.shape
         grad_output = grad_output.view((-1, grad_output_shape[-1]))
-        if ctx.fpx:
+        if ctx.fpx and len(ctx.fpx_configs) > 2:
             fpx_grad_output = cast_to_fpx_repre_dynamic_scale(
                 grad_output,
                 ctx.fpx_configs[2].fpx_format,
@@ -172,6 +185,14 @@ class _FPXLinear(torch.autograd.Function):
             )
             torch.save(wgrad, wgrad_file_path)
             print(f"### Save {ctx.name} xgrad and wgrad")
+
+            if ctx.name == ctx.add_noise_layer_name:
+                # save grad_output of current layer
+                grad_output_file_path = (
+                    f"{save_grad_dir}/{ctx.add_noise}/{ctx.name}.ygrad.r_{rank}.pt"
+                )
+                torch.save(grad_output, grad_output_file_path)
+                print(f"### Save {ctx.name} ygrad")
 
         if ctx.estimate_quant_error:
             # rowwise estimation for xgrad and wgrad
