@@ -26,6 +26,7 @@ import logging
 import math
 import os
 import sys
+import shutil
 from dataclasses import dataclass, field
 from itertools import chain
 from typing import Optional
@@ -141,7 +142,7 @@ class ModelArguments:
             "help": "The specific model version to use (can be a branch name, tag name or commit id)."
         },
     )
-    token: str = field(
+    token: Optional[str] = field(
         default=None,
         metadata={
             "help": (
@@ -215,10 +216,16 @@ class ModelArguments:
             "help": "Add noise to the ygrad of the specified layer. Default is 0, no noise. Set positive integer to add noise."
         },
     )
-    add_noise_layer_name: Optional[str] = field(
+    add_noise_fwd_layer_name: Optional[str] = field(
         default=None,
         metadata={
-            "help": "Add noise to the ygrad of the specified layer. Default is None, no noise. Set the layer name to add noise."
+            "help": "Add noise to the ygrad of the specified fwd layer. Default is None, no noise. Set the layer name to add noise."
+        },
+    )
+    add_noise_bwd_layer_name: Optional[str] = field(
+        default=None,
+        metadata={
+            "help": "Add noise to the ygrad of the specified bwd layer. Default is None, no noise. Set the layer name to add noise."
         },
     )
     collect_optimizer_stats: bool = field(
@@ -626,7 +633,8 @@ def main():
         fp4_layer=model_args.fp4_layer,
         save_grad=model_args.save_grad,
         add_noise=model_args.add_noise,
-        add_noise_layer_name=model_args.add_noise_layer_name,
+        add_noise_fwd_layer_name=model_args.add_noise_fwd_layer_name,
+        add_noise_bwd_layer_name=model_args.add_noise_bwd_layer_name,
     )
     if model_args.fpx and model_args.fpx_config_file is not None:
         # cpy the fpx config file to the output dir
@@ -915,6 +923,19 @@ def main():
     #     trainer.push_to_hub(**kwargs)
     # else:
     #     trainer.create_model_card(**kwargs)
+
+    if model_args.save_grad:
+        # cpy the trainer_state.json to the SAVE_GRAD_DIR
+        save_grad_dir = os.environ.get(
+            "SAVE_GRAD_DIR", "/data3/panyj/llm_output/stats/gradient"
+        )
+        # cpy training_args.output_dir/trainer_state.json to save_grad_dir
+        os.makedirs(save_grad_dir, exist_ok=True)
+        file_name = "trainer_state.json"
+        shutil.copy(
+            os.path.join(training_args.output_dir, file_name),
+            os.path.join(save_grad_dir, str(model_args.add_noise), file_name),
+        )
 
 
 def _mp_fn(index):
