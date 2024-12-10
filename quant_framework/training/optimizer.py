@@ -4,7 +4,7 @@ from torch.optim import AdamW
 from torch.optim.optimizer import ParamsT, _use_grad_for_differentiable
 from torch.optim.adamw import adamw
 import math
-from quant_framework.fpx.estimate_error_utils import frob_norm
+from quant_framework.fpx.estimate_error_utils import frob_norm, deoutlier
 
 from typing import cast, List, Optional, Tuple, Union, Dict, Any
 
@@ -62,7 +62,7 @@ class AdamWCollectStats(AdamW):
 
         if self.collect_stats:
             self.loss_error_meta["wgrad2weight_err_frac"] = []
-        for group in self.param_groups:
+        for group_i, group in enumerate(self.param_groups):
             params_with_grad: List[Tensor] = []
             grads: List[Tensor] = []
             exp_avgs: List[Tensor] = []
@@ -113,17 +113,29 @@ class AdamWCollectStats(AdamW):
                 for exp_avg, exp_avg_sq, grad, step in zip(
                     exp_avgs, exp_avg_sqs, grads, state_steps
                 ):
-                    err_frac = frob_norm(
-                        (
-                            (1 - beta1) * (1 + group["eps"]) * exp_avg_sq
-                            - (1 - beta2) * exp_avg * grad
-                        )
-                        / (
-                            (exp_avg_sq.sqrt() + group["eps"]).pow(2)
-                            * exp_avg_sq.sqrt()
-                        )
+                    dwdgrad = (1 - beta1) / (exp_avg_sq.sqrt() + group["eps"]) - (
+                        1 - beta2
+                    ) * exp_avg * grad / (
+                        exp_avg_sq.sqrt() * (exp_avg_sq.sqrt() + group["eps"]).pow(2)
                     )
-                    err_frac = err_frac / math.sqrt(exp_avg.numel())
+                    # # get rid of outliers ..., like the largest 3 of the values
+                    # get stats
+                    mean = dwdgrad.mean()
+                    std = dwdgrad.std()
+                    kurtosis = (dwdgrad - mean).pow(4).mean() / std.pow(4)
+                    skewness = (dwdgrad - mean).pow(3).mean() / std.pow(3)
+                    # print(
+                    #     f"mean: {mean:.1e}, std: {std:.1e}, kurtosis: {kurtosis:.2f}, skewness: {skewness:.2f}"
+                    # )
+                    # adjust for skewness
+                    if skewness > 0:
+                        dwdgrad = dwdgrad / (1.0 + skewness.pow(1 / 3))
+                    # err_frac = (
+                    #     frob_norm(dwdgrad, dim=-1).pow(2) - dwdgrad_max.pow(2)
+                    # ).sqrt()
+                    # dwdgrad_deoutlier = deoutlier(dwdgrad)
+                    err_frac = frob_norm(dwdgrad, dim=-1)
+                    err_frac = err_frac / math.sqrt(grad.shape[-1])
                     bias_correction1 = 1 - beta1**step
                     bias_correction2 = 1 - beta2**step
                     err_frac = (
@@ -133,7 +145,6 @@ class AdamWCollectStats(AdamW):
                         / bias_correction1
                     )
                     total_err_frac.append(err_frac)
-                total_err_frac = torch.stack(total_err_frac, dim=0)
                 self.loss_error_meta["wgrad2weight_err_frac"].append(total_err_frac)
 
         return loss

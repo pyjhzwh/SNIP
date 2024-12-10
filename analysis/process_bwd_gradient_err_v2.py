@@ -8,7 +8,7 @@ import torch
 # add parent directory to path
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from quant_framework.fpx.estimate_error_utils import frob_norm
+from quant_framework.fpx.estimate_error_utils import frob_norm, deoutlier
 from process_fwd_loss_err import combine_meta
 
 save_grad_dir = os.environ.get(
@@ -30,7 +30,10 @@ add_noise_num = 3
 max_grad_norm = 1.0
 step = 1001
 
-meta_dir_path = "/data3/panyj/llm_output/llama3_1b_1k/est_err_1k_bwd/loss_error_meta"
+meta_dir_path = (
+    "/data3/panyj/llm_output/llama3_1b_1k/est_err_1k_deoutlier/loss_error_meta"
+)
+# meta_dir_path = "/data3/panyj/llm_output/llama3_1b_1k/est_err_1k_bwd/loss_error_meta"
 os.makedirs(meta_dir_path, exist_ok=True)
 
 save_grad_dir_bwd = f"{save_grad_dir}/bwd_15.mlp.down_proj"
@@ -47,7 +50,9 @@ else:
             key = f"{layer_idx}.{layer_type}"
             noise_diff_dict[key] = [[] for _ in range(num_ranks)]
             for r in range(num_ranks):
-                total_frob_grad_diff = 1.0
+                total_frob_grad_diff = torch.tensor(
+                    1.0, dtype=torch.float32, device="cpu"
+                )
                 baseline_grad = torch.load(
                     f"{save_grad_dir_bwd}/0/{key}.ygrad.r_{r}.pt",
                     map_location="cpu",
@@ -74,27 +79,19 @@ else:
                     )  # noramalize by the last layer's gradient difference
                     total_frob_grad_diff *= frob_grad_diff
                 total_ygrad_error_dict = total_frob_grad_diff.pow(1 / add_noise_num)
-                
+
                 # keep track of every rank's error
                 noise_diff_dict[key][r] = total_ygrad_error_dict
     torch.save(noise_diff_dict, noise_diff_dict_path)
 # print(noise_diff_dict)
 
-save_grad_dir_fwd_last_layer = f"{save_grad_dir}/fwd_15.mlp.down_proj"
-save_grad_dir_fwd_first_layer = f"{save_grad_dir}/fwd_0.self_attn.q_proj"
+save_grad_dir = f"{save_grad_dir}/fwd_15.mlp.down_proj"
 # get ygrad difference on the last layer, and get the loss difference accordingly
 last_layer_ygrad_noise_diff = 0
-first_layer_ygrad_noise_diff = 0
 last_layer_key = f"{num_layers - 1}.{layer_types[-1]}"
-first_layer_key = f"0.{layer_types[0]}"
 for r in range(num_ranks):
     baseline_ygrad = torch.load(
-        f"{save_grad_dir_fwd_last_layer}/0/{last_layer_key}.ygrad.r_{r}.pt",
-        map_location="cpu",
-        weights_only=False,
-    ).to(torch.float32)
-    baseline_first_layer_ygrad = torch.load(
-        f"{save_grad_dir_fwd_first_layer}/0/{first_layer_key}.ygrad.r_{r}.pt",
+        f"{save_grad_dir}/0/{last_layer_key}.ygrad.r_{r}.pt",
         map_location="cpu",
         weights_only=False,
     ).to(torch.float32)
@@ -102,55 +99,41 @@ for r in range(num_ranks):
     total_frob_first_layer_ygrad_diff = 0
     for add_noise in range(1, 1 + add_noise_num):
         noised_ygrad = torch.load(
-            f"{save_grad_dir_fwd_last_layer}/{add_noise}/{last_layer_key}.ygrad.r_{r}.pt",
-            map_location="cpu",
-            weights_only=False,
-        ).to(torch.float32)
-        noised_first_layer_ygrad = torch.load(
-            f"{save_grad_dir_fwd_first_layer}/{add_noise}/{first_layer_key}.ygrad.r_{r}.pt",
+            f"{save_grad_dir}/{add_noise}/{last_layer_key}.ygrad.r_{r}.pt",
             map_location="cpu",
             weights_only=False,
         ).to(torch.float32)
         frob_ygrad_diff = frob_norm(baseline_ygrad - noised_ygrad)
         total_frob_ygrad_diff += frob_ygrad_diff.pow(2)
-        frob_first_layer_ygrad_diff = frob_norm(
-            baseline_first_layer_ygrad - noised_first_layer_ygrad
-        )
-        total_frob_first_layer_ygrad_diff += frob_first_layer_ygrad_diff.pow(2)
     total_frob_ygrad_diff = math.sqrt(total_frob_ygrad_diff / add_noise_num)
     total_frob_first_layer_ygrad_diff = math.sqrt(
         total_frob_first_layer_ygrad_diff / add_noise_num
     )
     last_layer_ygrad_noise_diff += total_frob_ygrad_diff
-    first_layer_ygrad_noise_diff += total_frob_first_layer_ygrad_diff
 last_layer_ygrad_noise_diff = last_layer_ygrad_noise_diff / num_ranks
-first_layer_ygrad_noise_diff = first_layer_ygrad_noise_diff / num_ranks
-ygrad_noise_diff = [last_layer_ygrad_noise_diff, first_layer_ygrad_noise_diff]
+ygrad_noise_diff = last_layer_ygrad_noise_diff
 
 ygrad2loss_frac = []
 # get the loss difference from trainer_state.json
-for i, save_grad_dir in enumerate(
-    [save_grad_dir_fwd_last_layer, save_grad_dir_fwd_first_layer]
-):
-    with open(f"{save_grad_dir}/0/trainer_state.json", "r") as f:
-        log_history = json.load(f)["log_history"]
-    baseline_loss = 0
-    for log in log_history:
+with open(f"{save_grad_dir}/0/trainer_state.json", "r") as f:
+    log_history = json.load(f)["log_history"]
+baseline_loss = 0
+for log in log_history:
+    if log["step"] == step:
+        baseline_loss = log["loss"]
+        break
+loss_diff = 0
+for add_noise in range(1, 1 + add_noise_num):
+    with open(f"{save_grad_dir}/{add_noise}/trainer_state.json", "r") as f:
+        noised_log_history = json.load(f)["log_history"]
+    noised_loss = 0
+    for log in noised_log_history:
         if log["step"] == step:
-            baseline_loss = log["loss"]
+            noised_loss = log["loss"]
             break
-    loss_diff = 0
-    for add_noise in range(1, 1 + add_noise_num):
-        with open(f"{save_grad_dir}/{add_noise}/trainer_state.json", "r") as f:
-            noised_log_history = json.load(f)["log_history"]
-        noised_loss = 0
-        for log in noised_log_history:
-            if log["step"] == step:
-                noised_loss = log["loss"]
-                break
-        loss_diff += abs(noised_loss - baseline_loss)
-    loss_diff = loss_diff / add_noise_num
-    ygrad2loss_frac.append(ygrad_noise_diff[i] / loss_diff)
+    loss_diff += abs(noised_loss - baseline_loss)
+loss_diff = loss_diff / add_noise_num
+ygrad2loss_frac = ygrad_noise_diff / loss_diff
 
 # get grad_norm, compute the clip_coef
 clip_coef = 1.0
@@ -176,12 +159,15 @@ overall_fwd_loss_err_meta = combine_meta(meta_list)
 
 # for debugging
 fp8_e4m3_first_layer_wgrad_error = {}
+fp8_e4m3_first_layer_ygrad_error = {}
 fp8_e4m3_first_layer_w_error = {}
 
 total_wgrad_error_dict = {}
 total_w_error_dict = {}
 for layer_idx in range(num_layers):
     for type_i, layer_type in enumerate(layer_types):
+        # if type_i != 0:
+        #     continue
         key = f"{layer_idx}.{layer_type}"
         total_wgrad_error = 0
         total_w_error = 0
@@ -212,11 +198,8 @@ for layer_idx in range(num_layers):
             len(x_fpx_configs), len(w_fpx_configs), len(ygrad_fpx_configs)
         )
         cur_layer_last_ygrad_err = (
-            cur_layer_loss_err * ygrad2loss_frac[0]
+            cur_layer_loss_err * ygrad2loss_frac
         )  # last layer's ygrad error
-        cur_layer_first_ygrad_err = (
-            cur_layer_loss_err * ygrad2loss_frac[1]
-        )  # first layer's ygrad error
 
         for r in range(num_ranks):
             cur_layer_ygrad_diff = noise_diff_dict[key][r]
@@ -226,47 +209,53 @@ for layer_idx in range(num_layers):
                 meta_list[r][key]["K"],
             )
             # for current layer's xgrad and wgrad
-            frob_norm_x, frob_norm_w, frob_norm_ygrad, frob_norm_wgrad = meta_list[r][
-                key
-            ]["frob_norm"]
+            frob_norm_x_rw, frob_norm_w, frob_norm_ygrad, frob_norm_wgrad = meta_list[
+                r
+            ][key]["frob_norm"]
             x_err, w_err = meta_list[r][key]["fwd_quant_error"]
             ygrad_err = meta_list[r][key]["bwd_quant_err"]
             last_layer_key = f"{num_layers-1}.{layer_types[-1]}"
             ygrad_cur_layer_div_ygrad_last_layer = (
                 cur_layer_ygrad_diff / noise_diff_dict[last_layer_key][r]
             )
-            # frob_norm_w_last_layer = meta_list[r][last_layer_key]["frob_norm"][1]
-            # N_last_layer = meta_list[r][last_layer_key]["N"]
-            # xgrad2ygrad_last_layer_err_frac = frob_norm_w_last_layer / math.sqrt(
-            #     N_last_layer
-            # )
-            # frob_norm_w_first_layer = meta_list[r][first_layer_key]["frob_norm"][1]
-            # N_first_layer = meta_list[r][first_layer_key]["N"]
-            # xgrad2ygrad_first_layer_err_frac = frob_norm_w_first_layer / math.sqrt(
-            #     N_first_layer
-            # )
 
             xgrad_err_due_to_w, xgrad_err_due_to_ygrad = meta_list[r][key]["xgrad_err"]
             wgrad_err_due_to_x, wgrad_err_due_to_ygrad = meta_list[r][key]["wgrad_err"]
             # # cur xgrad error due to the quantization of x, w in the forward pass, that leads to backward pass error
             # print(f"cur_layer_last_ygrad_err: {cur_layer_last_ygrad_err}")
             cur_ygrad_err_due_to_loss_err = (
-                cur_layer_last_ygrad_err
-                * ygrad_cur_layer_div_ygrad_last_layer
+                cur_layer_last_ygrad_err * ygrad_cur_layer_div_ygrad_last_layer
             )
             # cur_ygrad_err = ygrad_err[None, None, :]
-            cur_ygrad_err = (ygrad_err.pow(2) + cur_ygrad_err_due_to_loss_err.pow(2)).sqrt()
+            # print(f"{key} cur_layer_loss_err:{cur_layer_loss_err[0][0][1]}, ygrad_err: {ygrad_err[1]}, cur_ygrad_err_due_to_loss_err: {cur_ygrad_err_due_to_loss_err[0][0][1]}")
+            cur_ygrad_err = (
+                ygrad_err.pow(2) + cur_ygrad_err_due_to_loss_err.pow(2)
+            ).sqrt()
             cur_xgrad_error = torch.sqrt(
                 xgrad_err_due_to_w[None, :, None].pow(2)
                 + xgrad_err_due_to_ygrad[None, None, :].pow(2)
             )
-            cur_wgrad_error_due_to_loss_err = (
-                frob_norm_x * cur_ygrad_err_due_to_loss_err / math.sqrt(M)
+            # cur_wgrad_error_due_to_loss_err = (
+            #     frob_norm_x * cur_ygrad_err_due_to_loss_err / math.sqrt(M)
+            # )
+            ygrad_baseline = torch.load(
+                f"{save_grad_dir_bwd}/0/{key}.ygrad.r_{r}.pt",
+                map_location="cpu",
+                weights_only=False,
+            )
+            cur_ygrad_err_due_to_loss_err_rw = (
+                cur_ygrad_err_due_to_loss_err[:, :, :, None]
+                / frob_norm(ygrad_baseline)
+                * frob_norm(ygrad_baseline, dim=-1)[None, None, None, :]
+            )
+            cur_wgrad_error_due_to_loss_err = frob_norm(
+                cur_ygrad_err_due_to_loss_err_rw * frob_norm_x_rw, dim=-1
             )
             cur_wgrad_error = torch.sqrt(
                 wgrad_err_due_to_x[:, None, None].pow(2)
                 + wgrad_err_due_to_ygrad[None, None, :].pow(2)
             )
+            # print(f"{key} wgrad_err_due_to_x: {wgrad_err_due_to_x[0]:.4e}, wgrad_err_due_to_ygrad: {wgrad_err_due_to_ygrad[1]:.4e}, cur_wgrad_error_due_to_loss_err: {cur_wgrad_error_due_to_loss_err[0][0][1]:.4e}")
             cur_wgrad_error = cur_wgrad_error + cur_wgrad_error_due_to_loss_err
 
             total_wgrad_error = total_wgrad_error + cur_wgrad_error
@@ -286,7 +275,6 @@ for layer_idx in range(num_layers):
                     * meta_list[r][key]["wgrad2weight_err_frac"],
                     dim=-1,
                 )
-                # cur_wgrad_error * frob_norm(meta_list[r][key]["wgrad2weight_err_frac"], dim=-1)
                 * clip_coef
                 / frob_norm_w  # normalize by the frob_norm of w
             )
@@ -294,9 +282,10 @@ for layer_idx in range(num_layers):
             total_w_error = total_w_error + cur_w_error
             fp8_e4m3_first_layer_wgrad_error[key] = cur_wgrad_error
             fp8_e4m3_first_layer_w_error[key] = cur_w_error
+            fp8_e4m3_first_layer_ygrad_error[key] = cur_ygrad_err
 
             # for previous layers, calculate the error of wgrad due to quantizing current layer's x, w and ygrad
-            for prev_layer_idx in range(layer_idx):
+            for prev_layer_idx in range(layer_idx + 1):
                 max_layer_type_idx = len(layer_types)
                 if prev_layer_idx == layer_idx:
                     # because q, k, v are not sequential
@@ -311,6 +300,7 @@ for layer_idx in range(num_layers):
                 for prev_type_i in range(max_layer_type_idx):
                     prev_layer_type = layer_types[prev_type_i]
                     prev_key = f"{prev_layer_idx}.{prev_layer_type}"
+                    prev_frob_norm_x_rw = meta_list[r][prev_key]["frob_norm"][0]
                     prev_frob_norm_w = meta_list[r][prev_key]["frob_norm"][1]
                     # prev_wgrad_diff / cur_xgrad_diff
                     # estimated_gradient_frob = (
@@ -326,11 +316,40 @@ for layer_idx in range(num_layers):
                     #     cur_layer_last_ygrad_err
                     #     * ygrad_prev_layer_div_ygrad_last_layer
                     # )
-                    ygrad_err_due_to_loss_err = cur_ygrad_err / noise_diff_dict[key][r] * noise_diff_dict[prev_key][r]
+                    ygrad_err_due_to_loss_err = (
+                        cur_ygrad_err_due_to_loss_err
+                        / noise_diff_dict[key][r]
+                        * noise_diff_dict[prev_key][r]
+                    )
+                    # layer_distance = (
+                    #     (layer_idx - prev_layer_idx) * len(layer_types)
+                    #     + type_i
+                    #     - prev_type_i
+                    # )
+                    # adjust_factor = math.pow(3, 1 / (num_layers * len(layer_types)))
+                    # prev_layer_adjust_factor = math.pow(adjust_factor, layer_distance)
+                    # ygrad_err_due_to_loss_err = (
+                    #     ygrad_err_due_to_loss_err / prev_layer_adjust_factor
+                    # )
                     prev_M = meta_list[r][prev_key]["M"]
-                    prev_layer_wgrad_error = prev_frob_norm_w * ygrad_err_due_to_loss_err/math.sqrt(prev_M)
-                    # print(f"{prev_key} prev_frob_norm_w: {prev_frob_norm_w}, ygrad_err_due_to_loss_err: {ygrad_err_due_to_loss_err[0][0][1]}, prev_M: {prev_M}")
-                    # print(f"{prev_key} wgrad_err: {prev_layer_wgrad_error[0][0][1]:.4e}")
+                    prev_N = meta_list[r][prev_key]["N"]
+                    # prev_layer_wgrad_error = (
+                    #     prev_frob_norm_x * ygrad_err_due_to_loss_err / math.sqrt(prev_M)
+                    # )
+                    ygrad_baseline = torch.load(
+                        f"{save_grad_dir_bwd}/0/{prev_key}.ygrad.r_{r}.pt",
+                        map_location="cpu",
+                        weights_only=False,
+                    )
+                    ygrad_err_due_to_loss_err_rw = (
+                        ygrad_err_due_to_loss_err[:, :, :, None]
+                        / frob_norm(ygrad_baseline)
+                        * frob_norm(ygrad_baseline, dim=-1)[None, None, None, :]
+                    )
+                    prev_layer_wgrad_error = frob_norm(
+                        ygrad_err_due_to_loss_err_rw * prev_frob_norm_x_rw,
+                        dim=-1,
+                    )
                     total_wgrad_error = (
                         total_wgrad_error + prev_layer_wgrad_error.detach().cpu()
                     )
@@ -350,16 +369,15 @@ for layer_idx in range(num_layers):
                             * meta_list[r][prev_key]["wgrad2weight_err_frac"],
                             dim=-1,
                         )
-                        # prev_layer_wgrad_error * frob_norm(meta_list[r][prev_key]["wgrad2weight_err_frac"], dim=-1)
                         * clip_coef
                         / prev_frob_norm_w  # normalize by the frob_norm of w
                     )
                     total_w_error = total_w_error + prev_layer_w_error
-                    # print(
-                    #     f"{prev_key} w_err: {prev_layer_w_error[0][0][1]:.4e}, wgrad_err: {prev_layer_wgrad_error[0][0][1]:.4e}, wgrad2weight_err_frac: {meta_list[r][prev_key]['wgrad2weight_err_frac']:.4f}"
-                    # )
                     fp8_e4m3_first_layer_wgrad_error[prev_key] = prev_layer_wgrad_error
                     fp8_e4m3_first_layer_w_error[prev_key] = prev_layer_w_error
+                    fp8_e4m3_first_layer_ygrad_error[prev_key] = (
+                        ygrad_err_due_to_loss_err
+                    )
 
             # for following layers, we need to consider the error due to quantization in the fwd pass
             for ff_layer_idx in range(layer_idx, num_layers):
@@ -374,26 +392,56 @@ for layer_idx in range(num_layers):
                         ff_layer_types = layer_types[:2]  # q, k
                         ff_layer_types.extend(layer_types[3:])  # o, etc.
                     else:
-                        ff_layer_types = layer_types[layer_idx + 1 :]
+                        ff_layer_types = layer_types[type_i + 1 :]
                 for ff_layer_type in ff_layer_types:
                     # estimate ||dY/dX|| = ||dL/dX|| / ||dL/dY|| * sqrt(K)
                     # where K is the col size of dL/dY, X is the current layer's input, Y is the following layer's input
                     ff_key = f"{ff_layer_idx}.{ff_layer_type}"
-                    ff_frob_norm_x, ff_frob_norm_w, ff_frob_norm_ygrad, _ = meta_list[
-                        r
-                    ][ff_key]["frob_norm"]
-                    ff_M = meta_list[r][ff_key]["M"]
-                    ff_N = meta_list[r][ff_key]["N"]
-                    # calculate ||Y'-Y|| / ||X-X'||
-                    dYdX_frob_norm_div_sqrt_numel = ff_frob_norm_x / frob_norm_x
-                    # ff's input error due to quantization of cur_layer
-                    ygrad_err_due_to_loss_err = cur_ygrad_err / noise_diff_dict[key][r] * noise_diff_dict[ff_key][r]
-                    ff_ygrad_err = ygrad_err_due_to_loss_err
-                    # the error of wgrad due to ff's input error
-                    ff_layer_wgrad_error_due_to_ygrad = (
-                        ff_frob_norm_x * ff_ygrad_err / math.sqrt(ff_M)
+                    ff_frob_norm_x_rw, ff_frob_norm_w, ff_frob_norm_ygrad, _ = (
+                        meta_list[r][ff_key]["frob_norm"]
                     )
-                    ff_layer_wgrad_error = ff_layer_wgrad_error_due_to_ygrad
+                    ff_M = meta_list[r][ff_key]["M"]
+                    # calculate ||Y'-Y|| / ||X-X'||
+                    dYdX_frob_norm_div_sqrt_numel = frob_norm(
+                        ff_frob_norm_x_rw
+                    ) / frob_norm(frob_norm_x_rw)
+                    # ff's input error due to quantization of cur_layer
+                    ygrad_err_due_to_loss_err = (
+                        cur_ygrad_err_due_to_loss_err
+                        / noise_diff_dict[key][r]
+                        * noise_diff_dict[ff_key][r]
+                    )
+                    ff_ygrad_err = ygrad_err_due_to_loss_err
+                    # ff's input error due to quantization of cur_layer
+                    x_err_due_to_fwd_err = dYdX_frob_norm_div_sqrt_numel * x_err
+                    # the error of wgrad due to ff's ygrad error
+                    # ff_layer_wgrad_error_due_to_ygrad = (
+                    #     ff_frob_norm_x * ff_ygrad_err / math.sqrt(ff_M)
+                    # )
+                    ygrad_baseline = torch.load(
+                        f"{save_grad_dir_bwd}/0/{ff_key}.ygrad.r_{r}.pt",
+                        map_location="cpu",
+                        weights_only=False,
+                    )
+                    ff_ygrad_err_rw = (
+                        ff_ygrad_err[:, :, :, None]
+                        / frob_norm(ygrad_baseline)
+                        * frob_norm(ygrad_baseline, dim=-1)[None, None, None, :]
+                    )
+                    ff_layer_wgrad_error_due_to_ygrad = frob_norm(
+                        ff_ygrad_err_rw * ff_frob_norm_x_rw,
+                        dim=-1,
+                    )
+                    # the error of wgrad due to ff's x error
+                    ff_layer_wgrad_error_due_to_x = (
+                        ff_frob_norm_ygrad * x_err_due_to_fwd_err / math.sqrt(ff_M)
+                    )
+                    # print(f"{ff_key}, ff_frob_norm_x: {ff_frob_norm_x:.2e}, ff_ygrad_err: {ff_ygrad_err[0][0][1]:.4e}")
+                    # ff_layer_wgrad_error = ff_layer_wgrad_error_due_to_ygrad
+                    ff_layer_wgrad_error = torch.sqrt(
+                        ff_layer_wgrad_error_due_to_ygrad.pow(2)
+                        + ff_layer_wgrad_error_due_to_x.pow(2)
+                    )
                     total_wgrad_error = total_wgrad_error + ff_layer_wgrad_error
                     wgrad_baseline = torch.load(
                         f"{save_grad_dir_bwd}/0/{ff_key}.wgrad.r_{r}.pt",
@@ -421,6 +469,7 @@ for layer_idx in range(num_layers):
                     # )
                     fp8_e4m3_first_layer_wgrad_error[ff_key] = ff_layer_wgrad_error
                     fp8_e4m3_first_layer_w_error[ff_key] = ff_w_error
+                    fp8_e4m3_first_layer_ygrad_error[ff_key] = ff_ygrad_err
 
         x_fpx_configs, w_fpx_configs, ygrad_fpx_configs = meta_list[r][key][
             "fpx_configs"
@@ -473,6 +522,10 @@ torch.save(total_wgrad_error_dict, f"{meta_dir_path}/total_wgrad_error_dict_v2.p
 # )
 # torch.save(
 #     fp8_e4m3_first_layer_w_error, f"{meta_dir_path}/fp8_e4m3_first_layer_w_error_v2.pt"
+# )
+# torch.save(
+#     fp8_e4m3_first_layer_ygrad_error,
+#     f"{meta_dir_path}/fp8_e4m3_first_layer_ygrad_error_v2.pt",
 # )
 # sum_w_error = 0
 # for k in fp8_e4m3_first_layer_w_error.keys():

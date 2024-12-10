@@ -12,6 +12,7 @@ from quant_framework.fpx.estimate_error_utils import (
     frob_norm,
     get_quant_error,
     get_estimate_error,
+    deoutlier,
 )
 from quant_framework.module.base import FPXBaseModule
 
@@ -36,13 +37,14 @@ class _FPXLinear(torch.autograd.Function):
         activation_dtype: torch.dtype,
         name: str,
         fpx: bool,
-        fpx_configs: List[List[FPXConfig]],
+        fpx_configs: List[FPXConfig],
         estimate_quant_error: bool,
         loss_error_meta: Dict[str, Any],
         candidate_fpx_configs: Optional[List[FPXConfig]],
         save_grad: bool,
         add_noise: int,
-        add_noise_layer_name: str,
+        add_noise_fwd_layer_name: str,
+        add_noise_bwd_layer_name: str,
     ):
         out_features, in_features = weight.shape
         inp_shape = inp.shape
@@ -77,14 +79,19 @@ class _FPXLinear(torch.autograd.Function):
             fwd_quant_error[0] = get_quant_error(
                 inp,
                 candidate_fpx_configs[0],
+                use_deoutlier=True,
             )
             fwd_quant_error[1] = get_quant_error(
                 weight,
                 candidate_fpx_configs[1],
+                use_deoutlier=True,
             )
 
             # frob_norm of input and weight
-            loss_error_meta[name]["frob_norm"] = [frob_norm(inp), frob_norm(weight)]
+            loss_error_meta[name]["frob_norm"] = [
+                frob_norm(deoutlier(inp), dim=-1),
+                frob_norm(weight),
+            ]
             # fwd_quant_error of input and weight
             loss_error_meta[name]["fwd_quant_error"] = [
                 frob_norm(fwd_quant_error[0], dim=-1),
@@ -95,13 +102,13 @@ class _FPXLinear(torch.autograd.Function):
         output = torch.nn.functional.linear(inp, weight, bias)
         output = output.view(-1, *inp_shape[1:-1], out_features)
 
-        if add_noise > 0 and name == add_noise_layer_name:
+        if add_noise > 0 and name == add_noise_fwd_layer_name:
             # add noise to output to see the impact to loss, and the impact to grad_output of the last layer
             generator = torch.Generator(device=output.device)
             generator.manual_seed(add_noise)
             noise = torch.normal(
                 1,
-                0.01,
+                0.002,
                 generator=generator,
                 size=output.shape,
                 device=output.device,
@@ -122,7 +129,8 @@ class _FPXLinear(torch.autograd.Function):
         ctx.fwd_quant_error = fwd_quant_error if estimate_quant_error else None
         ctx.save_grad = save_grad
         ctx.add_noise = add_noise
-        ctx.add_noise_layer_name = add_noise_layer_name
+        ctx.add_noise_fwd_layer_name = add_noise_fwd_layer_name
+        ctx.add_noise_bwd_layer_name = add_noise_bwd_layer_name
 
         return output
 
@@ -147,20 +155,22 @@ class _FPXLinear(torch.autograd.Function):
             bwd_quant_error = get_quant_error(
                 grad_output,
                 ctx.candidate_fpx_configs[2],
+                use_deoutlier=True,
             )
             bwd_quant_error_colwise = get_quant_error(
                 grad_output,
                 ctx.candidate_fpx_configs[2],
                 dim=0,
+                use_deoutlier=True,
             )
 
-        if ctx.add_noise > 0 and ctx.name == ctx.add_noise_layer_name:
+        if ctx.add_noise > 0 and ctx.name == ctx.add_noise_bwd_layer_name:
             generator = torch.Generator(device=grad_output.device)
             generator.manual_seed(ctx.add_noise)
             # add noise to the ygrad of add_noise_layer_name
             noise = torch.normal(
                 1,
-                0.01,
+                0.002,
                 generator=generator,
                 size=grad_output.shape,
                 device=grad_output.device,
@@ -189,21 +199,34 @@ class _FPXLinear(torch.autograd.Function):
                 f"{save_grad_dir}/{ctx.add_noise}/{ctx.name}.wgrad.r_{rank}.pt"
             )
             torch.save(wgrad, wgrad_file_path)
-            print(f"### Save {ctx.name} xgrad and wgrad")
+            grad_output_file_path = (
+                f"{save_grad_dir}/{ctx.add_noise}/{ctx.name}.ygrad.r_{rank}.pt"
+            )
+            torch.save(grad_output, grad_output_file_path)
+            print(f"### Save {ctx.name} xgrad, wgrad and ygrad")
 
-            if ctx.name == ctx.add_noise_layer_name:
-                # save grad_output of current layer
-                grad_output_file_path = (
-                    f"{save_grad_dir}/{ctx.add_noise}/{ctx.name}.ygrad.r_{rank}.pt"
+            if (
+                ctx.name == ctx.add_noise_bwd_layer_name
+                or ctx.name == ctx.add_noise_fwd_layer_name
+            ):
+                w_file_path = (
+                    f"{save_grad_dir}/{ctx.add_noise}/{ctx.name}.w.r_{rank}.pt"
                 )
-                torch.save(grad_output, grad_output_file_path)
-                print(f"### Save {ctx.name} ygrad")
+                torch.save(weight, w_file_path)
+                x_file_path = (
+                    f"{save_grad_dir}/{ctx.add_noise}/{ctx.name}.x.r_{rank}.pt"
+                )
+                torch.save(inp, x_file_path)
+                print(f"### Save {ctx.name} input and weight")
 
         if ctx.estimate_quant_error:
             # rowwise estimation for xgrad and wgrad
-            xgrad_norm = frob_norm(xgrad, dim=-1)
+            xgrad_deoutlier = deoutlier(xgrad)
+            wgrad_deoutlier = deoutlier(wgrad)
+            grad_output_deoutlier = deoutlier(grad_output)
+            xgrad_norm = frob_norm(xgrad_deoutlier, dim=-1)
             xgrad_numel = xgrad.shape[-1]
-            wgrad_norm = frob_norm(wgrad, dim=-1)
+            wgrad_norm = frob_norm(wgrad_deoutlier, dim=-1)
             wgrad_numel = wgrad.shape[-1]
             loss_err_x = get_estimate_error(
                 ctx.fwd_quant_error[0], xgrad_norm, xgrad_numel
@@ -216,11 +239,11 @@ class _FPXLinear(torch.autograd.Function):
                 bwd_quant_error, dim=-1
             )
             ctx.loss_error_meta[ctx.name]["frob_norm"].extend(
-                [frob_norm(grad_output), frob_norm(wgrad_norm)]
+                [frob_norm(grad_output_deoutlier), frob_norm(wgrad_norm)]
             )
             # reduction dimension better estimation for xgrad error
-            frob_norm_grad_output_colwise = frob_norm(grad_output, dim=0)
-            frob_norm_grad_output_rowwise = frob_norm(grad_output, dim=1)
+            frob_norm_grad_output_colwise = frob_norm(grad_output_deoutlier, dim=0)
+            frob_norm_grad_output_rowwise = frob_norm(grad_output_deoutlier, dim=1)
             xgrad_err_due_to_w = get_estimate_error(
                 frob_norm_grad_output_colwise,
                 ctx.fwd_quant_error[1],  # frob_norm(w_err, dim=1)
@@ -241,9 +264,10 @@ class _FPXLinear(torch.autograd.Function):
                 ctx.fwd_quant_error[0],  # frob_norm(x_err, dim=1)
                 1,
             )
+            inp_deoutlier = deoutlier(inp)
             wgrad_err_due_to_ygrad = get_estimate_error(
                 bwd_quant_error,
-                frob_norm(inp, dim=1),
+                frob_norm(inp_deoutlier, dim=1),
                 1,
             )
             ctx.loss_error_meta[ctx.name]["wgrad_err"] = [
@@ -257,6 +281,9 @@ class _FPXLinear(torch.autograd.Function):
                 bwd_quant_error_colwise,
                 frob_norm_grad_output_colwise,
                 frob_norm_grad_output_rowwise,
+                xgrad_deoutlier,
+                wgrad_deoutlier,
+                inp_deoutlier,
             )
 
         return (
@@ -273,7 +300,8 @@ class _FPXLinear(torch.autograd.Function):
             None,  # candidate_fpx_configs
             None,  # save_grad
             None,  # add_noise
-            None,  # add_noise_layer_name
+            None,  # add_noise_fwd_layer_name
+            None,  # add_noise_bwd_layer_name
         )
 
 
@@ -296,7 +324,8 @@ class FPXLinear(torch.nn.Linear, FPXBaseModule):
         loss_error_meta: Optional[Dict[str, Any]] = None,
         save_grad: bool = False,
         add_noise: int = 0,
-        add_noise_layer_name: str = None,
+        add_noise_fwd_layer_name: str = None,
+        add_noise_bwd_layer_name: str = None,
     ) -> None:
         super().__init__(
             in_features,
@@ -315,10 +344,11 @@ class FPXLinear(torch.nn.Linear, FPXBaseModule):
             self.candidate_fpx_configs = prepare_fpx_configs(True)
         # whether to save the gradient of xgrad and wgrad
         self.save_grad = save_grad
-        # whether to add noise to the ygrad of add_noise_layer_name
+        # whether to add noise to the ygrad of add_noise_fwd_layer_name or add_noise_bwd_layer_name
         self.add_noise = add_noise
-        # only add noise to layer with add_noise_layer_name (usually the last layer)
-        self.add_noise_layer_name = add_noise_layer_name
+        # only add noise to layer with add_noise_fwd/bwd_layer_name (usually the last layer)
+        self.add_noise_fwd_layer_name = add_noise_fwd_layer_name
+        self.add_noise_bwd_layer_name = add_noise_bwd_layer_name
 
     def forward(
         self,
@@ -339,5 +369,6 @@ class FPXLinear(torch.nn.Linear, FPXBaseModule):
                 self.candidate_fpx_configs,
                 self.save_grad,
                 self.add_noise,
-                self.add_noise_layer_name,
+                self.add_noise_fwd_layer_name,
+                self.add_noise_bwd_layer_name,
             )

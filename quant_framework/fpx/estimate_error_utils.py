@@ -12,18 +12,38 @@ import random
 def frob_norm(x, **kwargs):
     return x.pow(2).sum(**kwargs).sqrt()
 
+def deoutlier(
+    tensor: torch.Tensor, thr: float = 10.0
+) -> torch.Tensor:
+    """
+    De-outlier the input tensor by clipping the values that are larger than thr*std
+    """
+    mean = tensor.mean()
+    std = tensor.std()
+    thr_std = thr * std
+    tensor = torch.where(
+        torch.abs(tensor - mean) > thr_std,
+        torch.sign(tensor - mean) * thr_std + mean,
+        tensor,
+    )
+    return tensor
+
 
 def get_quant_error(
     x: torch.Tensor,
     fpx_configs: List[FPXConfig],
     dim: int = -1,
+    use_deoutlier: bool = False,
 ) -> torch.Tensor:
     quant_errors = []
     for fpx_config in fpx_configs:
         x_fpx_repre = cast_to_fpx_repre_dynamic_scale(
             x, fpx_config.fpx_format, fpx_config.rowwise_quant
         )
-        quant_error = frob_norm(x - x_fpx_repre, dim=dim)
+        x_diff = x - x_fpx_repre
+        if use_deoutlier:
+            x_diff = deoutlier(x_diff)
+        quant_error = frob_norm(x_diff, dim=dim)
         quant_errors.append(quant_error)
         del x_fpx_repre
     # concat all quant errors into a single tensor on dim=0, [len(fpx_configs), x.shape[-1]]
