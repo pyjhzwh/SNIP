@@ -67,6 +67,26 @@ def replace_layer(module: nn.Module, full_name="", replaced_lst=[], **kwargs):
             replace_layer(m, cur_name, replaced_lst, **kwargs)
 
 
+def set_layer_fpx_False(module: nn.Module, full_name="", **kwargs):
+    for name, m in module.named_children():
+        cur_name = name if full_name == "" else f"{full_name}.{name}"
+
+        if isinstance(m, FPXLinear):
+            m.fpx = False
+        elif len(list(m.children())) > 0:
+            set_layer_fpx_False(m, cur_name, **kwargs)
+
+
+def set_layer_fpx_True(module: nn.Module, full_name="", **kwargs):
+    for name, m in module.named_children():
+        cur_name = name if full_name == "" else f"{full_name}.{name}"
+
+        if isinstance(m, FPXLinear):
+            m.fpx = True
+        elif len(list(m.children())) > 0:
+            set_layer_fpx_True(m, cur_name, **kwargs)
+
+
 def convert_model_to_fpx(
     model,
     fpx=False,

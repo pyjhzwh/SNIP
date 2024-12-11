@@ -57,6 +57,7 @@ from transformers.utils.versions import require_version
 from quant_framework.convert_layer import convert_model_to_fpx
 from quant_framework.training.trainer_callback import DumpEstErrorMetaCallback
 from quant_framework.training.optimizer import AdamWCollectStats
+from quant_framework.training.trainer import MyTrainer
 from transformers.trainer_pt_utils import get_parameter_names
 from transformers.pytorch_utils import ALL_LAYERNORM_LAYERS
 
@@ -231,6 +232,14 @@ class ModelArguments:
     collect_optimizer_stats: bool = field(
         default=False,
         metadata={"help": "Collect optimizer stats"},
+    )
+    enable_additional_bf16_fwd: bool = field(
+        default=False,
+        metadata={"help": "Enable additional bf16 forward pass (for every log_step)"},
+    )
+    additional_bf16_fwd_every_n_steps: int = field(
+        default=1,
+        metadata={"help": "Enable additional bf16 forward pass every n steps"},
     )
 
     def __post_init__(self):
@@ -842,7 +851,7 @@ def main():
     optimizer = optimizer_cls(optimizer_grouped_parameters, **optimizer_kwargs)
 
     # Initialize our Trainer
-    trainer = Trainer(
+    trainer = MyTrainer(
         model=model,
         args=training_args,
         train_dataset=train_dataset if training_args.do_train else None,
@@ -861,6 +870,9 @@ def main():
             else None
         ),
         optimizers=(optimizer, None),
+        fpx=model_args.fpx,
+        enable_additional_bf16_fwd=model_args.enable_additional_bf16_fwd,
+        additional_bf16_fwd_every_n_steps=model_args.additional_bf16_fwd_every_n_steps,
     )
     trainer.add_callback(
         DumpEstErrorMetaCallback(
