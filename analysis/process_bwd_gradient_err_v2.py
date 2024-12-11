@@ -8,7 +8,7 @@ import torch
 # add parent directory to path
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from quant_framework.fpx.estimate_error_utils import frob_norm, deoutlier
+from quant_framework.fpx.estimate_error_utils import frob_norm
 from process_fwd_loss_err import combine_meta
 
 save_grad_dir = os.environ.get(
@@ -26,7 +26,7 @@ layer_types = [
     "mlp.down_proj",
 ]
 num_ranks = 1
-add_noise_num = 3
+add_noise_num = 1
 max_grad_norm = 1.0
 step = 1001
 
@@ -209,9 +209,14 @@ for layer_idx in range(num_layers):
                 meta_list[r][key]["K"],
             )
             # for current layer's xgrad and wgrad
-            frob_norm_x_rw, frob_norm_w, frob_norm_ygrad, frob_norm_wgrad = meta_list[
-                r
-            ][key]["frob_norm"]
+            (
+                frob_norm_x_rw,
+                frob_norm_w,
+                _,  # frob_norm_y,
+                frob_norm_ygrad,
+                frob_norm_xgrad,
+                frob_norm_wgrad,
+            ) = meta_list[r][key]["frob_norm"]
             x_err, w_err = meta_list[r][key]["fwd_quant_error"]
             ygrad_err = meta_list[r][key]["bwd_quant_err"]
             last_layer_key = f"{num_layers-1}.{layer_types[-1]}"
@@ -227,7 +232,9 @@ for layer_idx in range(num_layers):
                 cur_layer_last_ygrad_err * ygrad_cur_layer_div_ygrad_last_layer
             )
             # cur_ygrad_err = ygrad_err[None, None, :]
-            # print(f"{key} cur_layer_loss_err:{cur_layer_loss_err[0][0][1]}, ygrad_err: {ygrad_err[1]}, cur_ygrad_err_due_to_loss_err: {cur_ygrad_err_due_to_loss_err[0][0][1]}")
+            # print(
+            #     f"{key} cur_layer_loss_err:{cur_layer_loss_err[0][0][1]}, ygrad_err: {ygrad_err[1]}, cur_ygrad_err_due_to_loss_err: {cur_ygrad_err_due_to_loss_err[0][0][1]}"
+            # )
             cur_ygrad_err = (
                 ygrad_err.pow(2) + cur_ygrad_err_due_to_loss_err.pow(2)
             ).sqrt()
@@ -317,7 +324,7 @@ for layer_idx in range(num_layers):
                     #     * ygrad_prev_layer_div_ygrad_last_layer
                     # )
                     ygrad_err_due_to_loss_err = (
-                        cur_ygrad_err_due_to_loss_err
+                        cur_ygrad_err
                         / noise_diff_dict[key][r]
                         * noise_diff_dict[prev_key][r]
                     )
@@ -380,7 +387,9 @@ for layer_idx in range(num_layers):
                     )
 
             # for following layers, we need to consider the error due to quantization in the fwd pass
-            for ff_layer_idx in range(layer_idx, num_layers):
+            # process from last layer to the current layer
+            ygrad_factor = 1.0
+            for ff_layer_idx in range(num_layers - 1, layer_idx - 1, -1):
                 ff_layer_types = layer_types
                 if ff_layer_idx == layer_idx:
                     if layer_type == "self_attn.q_proj":
@@ -397,23 +406,40 @@ for layer_idx in range(num_layers):
                     # estimate ||dY/dX|| = ||dL/dX|| / ||dL/dY|| * sqrt(K)
                     # where K is the col size of dL/dY, X is the current layer's input, Y is the following layer's input
                     ff_key = f"{ff_layer_idx}.{ff_layer_type}"
-                    ff_frob_norm_x_rw, ff_frob_norm_w, ff_frob_norm_ygrad, _ = (
-                        meta_list[r][ff_key]["frob_norm"]
-                    )
+                    (
+                        ff_frob_norm_x_rw,
+                        ff_frob_norm_w,
+                        ff_frob_norm_y,
+                        ff_frob_norm_ygrad,
+                        ff_frob_norm_xgrad,
+                        _,
+                    ) = meta_list[r][ff_key]["frob_norm"]
                     ff_M = meta_list[r][ff_key]["M"]
+                    ff_N = meta_list[r][ff_key]["N"]
+                    ff_K = meta_list[r][ff_key]["K"]
                     # calculate ||Y'-Y|| / ||X-X'||
                     dYdX_frob_norm_div_sqrt_numel = frob_norm(
                         ff_frob_norm_x_rw
                     ) / frob_norm(frob_norm_x_rw)
                     # ff's input error due to quantization of cur_layer
+                    x_err_due_to_fwd_err = dYdX_frob_norm_div_sqrt_numel * x_err
+                    ygrad_ff_layer_div_ygrad_cur_layer = (
+                        noise_diff_dict[ff_key][r] / noise_diff_dict[key][r]
+                    )
+                    # becasue of residual connection, there is an exponential factor for ygrads
+                    max_ygrad_factor = 3.0
+                    ff_layer_type_idx = layer_types.index(ff_layer_type)
+                    distance_frac = (
+                        (num_layers - ff_layer_idx) * 2 + ff_layer_type_idx // 4
+                    ) / (num_layers * 2)
+                    ygrad_factor = math.pow(max_ygrad_factor, distance_frac)
+                    # ff's input error due to quantization of cur_layer
                     ygrad_err_due_to_loss_err = (
-                        cur_ygrad_err_due_to_loss_err
-                        / noise_diff_dict[key][r]
-                        * noise_diff_dict[ff_key][r]
+                        cur_ygrad_err
+                        * ygrad_ff_layer_div_ygrad_cur_layer
+                        * ygrad_factor
                     )
                     ff_ygrad_err = ygrad_err_due_to_loss_err
-                    # ff's input error due to quantization of cur_layer
-                    x_err_due_to_fwd_err = dYdX_frob_norm_div_sqrt_numel * x_err
                     # the error of wgrad due to ff's ygrad error
                     # ff_layer_wgrad_error_due_to_ygrad = (
                     #     ff_frob_norm_x * ff_ygrad_err / math.sqrt(ff_M)
