@@ -133,8 +133,8 @@ class AdamWCollectStats(AdamW):
                     # err_frac = (
                     #     frob_norm(dwdgrad, dim=-1).pow(2) - dwdgrad_max.pow(2)
                     # ).sqrt()
-                    # dwdgrad_deoutlier = deoutlier(dwdgrad)
-                    err_frac = frob_norm(dwdgrad, dim=-1)
+                    dwdgrad_deoutlier = deoutlier(dwdgrad)
+                    err_frac = frob_norm(dwdgrad_deoutlier, dim=-1)
                     err_frac = err_frac / math.sqrt(grad.shape[-1])
                     bias_correction1 = 1 - beta1**step
                     bias_correction2 = 1 - beta2**step

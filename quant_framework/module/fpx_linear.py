@@ -67,6 +67,11 @@ class _FPXLinear(torch.autograd.Function):
             )
             inp.data.copy_(fpx_inp.data)
             weight.data.copy_(fpx_weight.data)
+
+        # perform linear operation
+        output = torch.nn.functional.linear(inp, weight, bias)
+        output = output.view(-1, *inp_shape[1:-1], out_features)
+
         if estimate_quant_error:
             loss_error_meta[name] = {}
             loss_error_meta[name]["M"] = inp.shape[0]
@@ -91,16 +96,13 @@ class _FPXLinear(torch.autograd.Function):
             loss_error_meta[name]["frob_norm"] = [
                 frob_norm(deoutlier(inp), dim=-1),
                 frob_norm(weight),
+                frob_norm(output),
             ]
             # fwd_quant_error of input and weight
             loss_error_meta[name]["fwd_quant_error"] = [
                 frob_norm(fwd_quant_error[0], dim=-1),
                 frob_norm(fwd_quant_error[1], dim=-1),
             ]
-
-        # perform linear operation
-        output = torch.nn.functional.linear(inp, weight, bias)
-        output = output.view(-1, *inp_shape[1:-1], out_features)
 
         if add_noise > 0 and name == add_noise_fwd_layer_name:
             # add noise to output to see the impact to loss, and the impact to grad_output of the last layer
@@ -176,6 +178,13 @@ class _FPXLinear(torch.autograd.Function):
                 device=grad_output.device,
             )
             grad_output.data.copy_(grad_output * noise)
+            # ## TODO: debug only ...
+            # fpx_grad_output = cast_to_fpx_repre_dynamic_scale(
+            #     grad_output,
+            #     "fp8_e4m3",
+            #     True,
+            # )
+            # grad_output.data.copy_(fpx_grad_output.data)
 
         # Compute gradients
         xgrad = wgrad = bgrad = None
@@ -239,7 +248,11 @@ class _FPXLinear(torch.autograd.Function):
                 bwd_quant_error, dim=-1
             )
             ctx.loss_error_meta[ctx.name]["frob_norm"].extend(
-                [frob_norm(grad_output_deoutlier), frob_norm(wgrad_norm)]
+                [
+                    frob_norm(grad_output_deoutlier),
+                    frob_norm(xgrad_norm),
+                    frob_norm(wgrad_norm),
+                ]
             )
             # reduction dimension better estimation for xgrad error
             frob_norm_grad_output_colwise = frob_norm(grad_output_deoutlier, dim=0)
