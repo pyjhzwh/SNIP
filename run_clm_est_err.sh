@@ -2,12 +2,12 @@
 
 export CUDA_VISIBLE_DEVICES=0,1
 export CUBLAS_WORKSPACE_CONFIG=:4096:8  # for deterministic
-export WANDB_PROJECT=gpt2_pretrain
+export WANDB_PROJECT=gpt2_fpx
 # # https://github.com/huggingface/transformers/issues/25032 resume wandb
 export WANDB_RESUME="allow"
 # export WANDB_RUN_ID=oeiqx6ma
 export WANDB_DISABLED=True
-RUN_NAME=gpt2_estimate_quant_error
+RUN_NAME=gpt2_estimate_quant_error_fp8_e4m3_tensorwise
 
 rm -r /data3/panyj/llm_output/${RUN_NAME}
 
@@ -25,9 +25,7 @@ numactl -a -N 0 -m 0 /data3/panyj/anaconda3/envs/llm_venv/bin/torchrun --nproc_p
     --per_device_eval_batch_size 16 \
     --bf16 \
     --bf16_full_eval \
-    --lr_scheduler_type='cosine_with_min_lr' \
-    --lr_scheduler_kwargs='{"min_lr": 1e-6}' \
-    --learning_rate 1e-5 \
+    --learning_rate 0 \
     --weight_decay 1e-1 \
     --adam_beta1 0.9 \
     --adam_beta2 0.95 \
@@ -40,11 +38,12 @@ numactl -a -N 0 -m 0 /data3/panyj/anaconda3/envs/llm_venv/bin/torchrun --nproc_p
     --save_steps 1000 \
     --debug underflow_overflow \
     --run_name ${RUN_NAME} \
-    --fpx True \
+    --fpx False \
     --estimate_quant_error True \
     # --report_to wandb \
 
     # --gradient_accumulation_steps 5 * 8 \
-    # --lr_scheduler_kwargs '{"num_warmup_steps": 2000, "min_lr_rate": 0.1}' \
+    # --lr_scheduler_type='cosine_with_min_lr' \
+    # --lr_scheduler_kwargs='{"min_lr": 1e-6}' \
     # --torch_compile True \
 
