@@ -12,9 +12,8 @@ import random
 def frob_norm(x, **kwargs):
     return x.pow(2).sum(**kwargs).sqrt()
 
-def deoutlier(
-    tensor: torch.Tensor, thr: float = 10.0
-) -> torch.Tensor:
+
+def deoutlier(tensor: torch.Tensor, thr: float = 10.0) -> torch.Tensor:
     """
     De-outlier the input tensor by clipping the values that are larger than thr*std
     """
@@ -183,10 +182,9 @@ def knapsack_multi_choice_ILP(v, w, W, time_limit=None):
         raise RuntimeError("No feasible solution found")
 
 
-def get_best_fpx_configs_given_loss_budget(
+def get_best_fwd_fpx_configs_given_loss_budget(
     loss_error_meta: Dict[str, Any],
     loss_difference_budget: float = 0.01,
-    pp_size: int = 1,  # pipeline parallelism
 ):
     """
     find the optimal fpx setting given the constraint on efficiency and max loss error allowed
@@ -227,7 +225,8 @@ def get_best_fpx_configs_given_loss_budget(
         best_efficiency_saving / baseline_efficiency,
     )
 
-def get_best_fpx_configs_given_efficiency_budget(
+
+def get_best_fwd_fpx_configs_given_efficiency_budget(
     loss_error_meta: Dict[str, Any],
     efficiency_budget: float = 0.01,
 ):
@@ -251,7 +250,7 @@ def get_best_fpx_configs_given_efficiency_budget(
     # minimize loss error while satisfying target efficiency budget
     solution, efficiency_saving_of_sol, best_loss_error = knapsack_multi_choice_ILP(
         -layer_loss_err,  # minimize loss error needs -, since milp maximizes the target
-        -layer_efficiency_saving, # sum_{i,k}(w_{i,j} x_{i,j}) >= W <=> -sum_{i,k}(w_{i,j} x_{i,j}) <= -W
+        -layer_efficiency_saving,  # sum_{i,k}(w_{i,j} x_{i,j}) >= W <=> -sum_{i,k}(w_{i,j} x_{i,j}) <= -W
         -target_efficiency,
         time_limit=time_limit_mlip,
     )

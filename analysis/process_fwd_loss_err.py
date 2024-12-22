@@ -10,8 +10,8 @@ from typing import Any, Dict, List
 import torch
 from quant_framework.fpx.estimate_error_utils import (
     get_combined_fpx_configs_and_err,
-    get_best_fpx_configs_given_loss_budget,
-    get_best_fpx_configs_given_efficiency_budget,
+    get_best_fwd_fpx_configs_given_loss_budget,
+    get_best_fwd_fpx_configs_given_efficiency_budget,
     get_random_fpx_configs,
     # get_specified_fpx_configs,
 )
@@ -44,7 +44,9 @@ def combine_meta(meta_list: List[Dict[str, Any]]):
     for k, v in combined_meta.items():
         final_meta[k] = {}
         final_meta[k]["fpx_configs"], final_meta[k]["fwd_loss_err"] = (
-            get_combined_fpx_configs_and_err(v["fpx_configs"][:2], v["fwd_loss_err"][:2])
+            get_combined_fpx_configs_and_err(
+                v["fpx_configs"][:2], v["fwd_loss_err"][:2]
+            )
         )
         for k_key in v.keys():
             if k_key == "fpx_configs" or k_key == "fwd_loss_err":
@@ -112,7 +114,7 @@ if __name__ == "__main__":
             sys.exit(1)
 
     # parent_dir_path = "/data3/panyj/llm_output/llama3_1b_est_err_1k"
-    parent_dir_path = "/data3/panyj/llm_output/llama3_1b_1k/est_err_1k_bwd"
+    parent_dir_path = "/data3/panyj/llm_output/llama3_1b_1k/est_err_1k_deoutlier"
     meta_dir_path = os.path.join(parent_dir_path, "loss_error_meta")
     meta_list = []
     for file in os.listdir(meta_dir_path):
@@ -151,8 +153,8 @@ if __name__ == "__main__":
         print(f"loss_budget: {loss_budget}")
         save_dir = f"{parent_dir_path}/fpx_configs/loss_budget/{loss_budget}"
         os.makedirs(save_dir, exist_ok=True)
-        best_fpx_config, loss_overall, best_efficiency_saving = get_best_fpx_configs_given_loss_budget(
-            overall_meta, loss_budget
+        best_fpx_config, loss_overall, best_efficiency_saving = (
+            get_best_fwd_fpx_configs_given_loss_budget(overall_meta, loss_budget)
         )
         best_fpx_config["efficiency_saving"] = best_efficiency_saving
         best_fpx_config["estimate_loss_error"] = loss_overall.item()
@@ -191,8 +193,10 @@ if __name__ == "__main__":
         print(f"target_efficiency_saving: {target_efficiency_saving}")
         save_dir = f"{parent_dir_path}/fpx_configs/efficiency_saving/{target_efficiency_saving}"
         os.makedirs(save_dir, exist_ok=True)
-        best_fpx_config, best_loss_overall, best_efficiency_saving = get_best_fpx_configs_given_efficiency_budget(
-            overall_meta, target_efficiency_saving
+        best_fpx_config, best_loss_overall, best_efficiency_saving = (
+            get_best_fwd_fpx_configs_given_efficiency_budget(
+                overall_meta, target_efficiency_saving
+            )
         )
         best_fpx_config["efficiency_saving"] = best_efficiency_saving
         best_fpx_config["estimate_loss_error"] = best_loss_overall
