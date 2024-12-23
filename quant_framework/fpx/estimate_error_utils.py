@@ -294,7 +294,7 @@ def get_estimate_error_for_configs(
     return total_loss_error
 
 
-def get_random_fpx_configs(
+def get_random_fwd_fpx_configs(
     loss_error_meta: Dict[str, Any],
     target_efficiency_saving=0.0,
     seed=None,
@@ -348,4 +348,58 @@ def get_random_fpx_configs(
         random_layer_config,
         cur_effi_saving / baseline_efficiency,
         estimate_loss_error,
+    )
+
+
+def get_best_fpx_configs_given_efficiency_budget(
+    fwd_loss_error_meta: Dict[str, Any],
+    bwd_w_err_dict: Dict[str, Any],
+    layer_names,
+    baseline_loss,
+    efficiency_budget: float = 0.01,
+):
+    """
+    find the optimal fpx setting that minimize fwd loss_error and bwd_w_err
+    """
+    (
+        _,
+        _,
+        layer_efficiency_saving,
+        layer_loss_err,
+        baseline_efficiency,
+    ) = extract_efficiency_and_loss_from_meta(fwd_loss_error_meta)
+    fpx_configs = bwd_w_err_dict["fpx_configs"]
+
+    target_efficiency = baseline_efficiency * efficiency_budget
+    time_limit_mlip = 30.0
+    layer_efficiency_saving = np.array(layer_efficiency_saving)
+    # normalized loss error by baseline loss
+    layer_loss_err = np.array(layer_loss_err) / baseline_loss
+    # w_err already normalized by w_norm
+    layer_w_err = np.array([bwd_w_err_dict[layer_name] for layer_name in layer_names])
+    # err due to quantization is the (weighted) sum of loss_err and w_err
+    layer_err = layer_loss_err + layer_w_err
+    # minimize loss_err + w_err while satisfying target efficiency budget
+    # minimize loss error while satisfying target efficiency budget
+    solution, efficiency_saving_of_sol, best_loss_error = knapsack_multi_choice_ILP(
+        -layer_err,  # minimize error needs -, since milp maximizes the target
+        -layer_efficiency_saving,  # sum_{i,k}(w_{i,j} x_{i,j}) >= W <=> -sum_{i,k}(w_{i,j} x_{i,j}) <= -W
+        -target_efficiency,
+        time_limit=time_limit_mlip,
+    )
+    best_loss_error = -best_loss_error
+    efficiency_saving_of_sol = -efficiency_saving_of_sol
+    # convert 1-hot to index
+    solution_idx = np.argmax(solution, axis=1)
+    # best fpx configs per layer
+    best_layer_config = {}
+    for sol_idx, layer_name, layer_config in zip(
+        solution_idx, layer_names, fpx_configs
+    ):
+        best_layer_config[layer_name] = layer_config[sol_idx]
+
+    return (
+        best_layer_config,
+        best_loss_error,
+        efficiency_saving_of_sol / baseline_efficiency,
     )

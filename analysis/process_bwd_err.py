@@ -164,7 +164,6 @@ def process_layer(
     for layer_idx in range(num_layers):
         for type_i, layer_type in enumerate(layer_types):
             key = f"{layer_idx}.{layer_type}"
-            print(f"processing {key}")
             total_wgrad_error = 0
             total_w_error = 0
             # get the estimated loss error from overall_fwd_loss_err_meta
@@ -246,7 +245,6 @@ def process_layer(
                 )
                 cur_wgrad_error = cur_wgrad_error + cur_wgrad_error_due_to_loss_err
                 total_wgrad_error = total_wgrad_error + cur_wgrad_error
-                print(f"{key} total_wgrad_error: {total_wgrad_error[0][0][1]:.4e}")
                 wgrad_baseline_file_path = f"{save_grad_dir_bwd}/0/{key}.wgrad.r_{r}.pt"
                 with open(wgrad_baseline_file_path, "rb") as f:
                     wgrad_baseline = torch.load(
@@ -266,7 +264,6 @@ def process_layer(
                         * clip_coef
                         / frob_norm_w  # normalize by the frob_norm of w
                     )
-                    # print(f"{key} wgrad_err: {cur_wgrad_error[0][0][1]:.4e}, w_err: {cur_w_error[0][0][1]:.4e}")
                     total_w_error = total_w_error + cur_w_error
                 # for previous layers, calculate the error of wgrad due to quantizing current layer's x, w and ygrad
                 for prev_layer_idx in range(layer_idx + 1):
@@ -485,7 +482,7 @@ def process_layer(
 
 
 if __name__ == "__main__":
-    num_layers = 1
+    num_layers = 16
     layer_types = [
         "self_attn.q_proj",
         "self_attn.k_proj",
@@ -520,7 +517,6 @@ if __name__ == "__main__":
         num_ranks,
         add_noise_num,
     )
-    # print(noise_diff_dict)
 
     ygrad2loss_frac = process_ygrad2loss_frac(
         save_grad_dir_fwd,
