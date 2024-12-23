@@ -172,19 +172,12 @@ class _FPXLinear(torch.autograd.Function):
             # add noise to the ygrad of add_noise_layer_name
             noise = torch.normal(
                 1,
-                0.002,
+                0.05,
                 generator=generator,
                 size=grad_output.shape,
                 device=grad_output.device,
             )
             grad_output.data.copy_(grad_output * noise)
-            # ## TODO: debug only ...
-            # fpx_grad_output = cast_to_fpx_repre_dynamic_scale(
-            #     grad_output,
-            #     "fp8_e4m3",
-            #     True,
-            # )
-            # grad_output.data.copy_(fpx_grad_output.data)
 
         # Compute gradients
         xgrad = wgrad = bgrad = None

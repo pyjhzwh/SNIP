@@ -64,6 +64,8 @@ def get_combined_fpx_configs_and_err(
 ):
     cartesian_product_list = []
     combined_errs = []
+    if len(errs) < len(fpx_configs):
+        errs.extend([torch.zeros_like(errs[0])] * (len(fpx_configs) - len(errs)))
     for config_combination, err_combination in zip(
         itertools.product(*fpx_configs), itertools.product(*errs)
     ):
@@ -272,7 +274,7 @@ def get_best_fwd_fpx_configs_given_efficiency_budget(
     )
 
 
-def init_layer_configs(
+def init_fwd_layer_configs(
     len_layers: int,
     x_fpx_config: FPXConfig,
     w_fpx_config: FPXConfig,
@@ -282,16 +284,32 @@ def init_layer_configs(
     return layer_configs
 
 
+def init_layer_configs(
+    len_layers: int,
+    x_fpx_config: FPXConfig,
+    w_fpx_config: FPXConfig,
+    ygrad_fpx_config: FPXConfig,
+):
+
+    layer_configs = [
+        (x_fpx_config, w_fpx_config, ygrad_fpx_config) for _ in range(len_layers)
+    ]
+    return layer_configs
+
+
 def get_estimate_error_for_configs(
     loss_error_meta: Dict[str, Any],
     fpx_configs: Dict[str, Any],
+    bwd_w_err_dict: Optional[Dict[str, Any]] = None,
 ):
-    total_loss_error = 0
+    total_error = 0
     for k, fpx_config in fpx_configs.items():
         idx = loss_error_meta[k]["fpx_configs"].index(fpx_config)
-        total_loss_error += loss_error_meta[k]["fwd_loss_err"][idx]
+        total_error += loss_error_meta[k]["fwd_loss_err"][idx]  # fwd loss_err
+        if bwd_w_err_dict is not None:
+            total_error += bwd_w_err_dict[k][idx]  # bwd w_err
 
-    return total_loss_error
+    return total_error
 
 
 def get_random_fwd_fpx_configs(
@@ -316,7 +334,7 @@ def get_random_fwd_fpx_configs(
     cur_effi_saving = 0
     epsilon = 0.01
 
-    layer_configs = init_layer_configs(
+    layer_configs = init_fwd_layer_configs(
         len(layer_names),
         x_fpx_config=FPXConfig(8, "fp8_e3m4", True),
         w_fpx_config=FPXConfig(8, "fp8_e3m4", True),
@@ -381,25 +399,86 @@ def get_best_fpx_configs_given_efficiency_budget(
     layer_err = layer_loss_err + layer_w_err
     # minimize loss_err + w_err while satisfying target efficiency budget
     # minimize loss error while satisfying target efficiency budget
-    solution, efficiency_saving_of_sol, best_loss_error = knapsack_multi_choice_ILP(
+    solution, efficiency_saving_of_sol, best_error = knapsack_multi_choice_ILP(
         -layer_err,  # minimize error needs -, since milp maximizes the target
         -layer_efficiency_saving,  # sum_{i,k}(w_{i,j} x_{i,j}) >= W <=> -sum_{i,k}(w_{i,j} x_{i,j}) <= -W
         -target_efficiency,
         time_limit=time_limit_mlip,
     )
-    best_loss_error = -best_loss_error
-    efficiency_saving_of_sol = -efficiency_saving_of_sol
+    best_error = -best_error
+    efficiency_saving_of_sol = -efficiency_saving_of_sol / baseline_efficiency
     # convert 1-hot to index
     solution_idx = np.argmax(solution, axis=1)
     # best fpx configs per layer
     best_layer_config = {}
-    for sol_idx, layer_name, layer_config in zip(
-        solution_idx, layer_names, fpx_configs
-    ):
-        best_layer_config[layer_name] = layer_config[sol_idx]
+    for sol_idx, layer_name in zip(solution_idx, layer_names):
+        best_layer_config[layer_name] = fpx_configs[sol_idx]
 
     return (
         best_layer_config,
-        best_loss_error,
-        efficiency_saving_of_sol / baseline_efficiency,
+        best_error,
+        efficiency_saving_of_sol,
+    )
+
+
+def get_random_fpx_configs(
+    fwd_loss_error_meta: Dict[str, Any],
+    layer_names,
+    target_efficiency_saving=0.0,
+    seed=None,
+    bwd_w_err_dict=None,
+):
+    """
+    given the target efficiency saving, random assign fp8 and fp4 to every layer
+    """
+    if seed is not None:
+        random.seed(seed)
+    (
+        _,
+        _,
+        _,
+        _,
+        baseline_efficiency,
+    ) = extract_efficiency_and_loss_from_meta(fwd_loss_error_meta)
+
+    target_efficiency = baseline_efficiency * target_efficiency_saving
+    cur_effi_saving = 0
+    epsilon = 0.01
+
+    layer_configs = init_layer_configs(
+        len(layer_names),
+        x_fpx_config=FPXConfig(8, "fp8_e3m4", True),
+        w_fpx_config=FPXConfig(8, "fp8_e3m4", True),
+        ygrad_fpx_config=FPXConfig(8, "fp8_e4m3", True),
+    )  # this is the best fp8 configs
+
+    layer_order = list(range(len(layer_names)))
+    random.shuffle(layer_order)
+    cur_order_id = 0
+
+    while cur_effi_saving <= target_efficiency * (1 - epsilon):
+        original_layer_id = layer_order[cur_order_id]
+        layer_configs[original_layer_id] = (
+            FPXConfig(4, "fp4_e2m1", True),
+            FPXConfig(4, "fp4_e2m1", True),
+            FPXConfig(4, "fp4_e2m1", True),
+        )
+        dic = fwd_loss_error_meta[layer_names[original_layer_id]]
+        cur_effi_saving += estimate_matmul_efficiency(dic["M"], dic["N"], dic["K"])
+        cur_order_id += 1
+
+    random_layer_config = {}
+    for layer_name, layer_config in zip(layer_names, layer_configs):
+        random_layer_config[layer_name] = layer_config
+
+    estimate_loss_error = get_estimate_error_for_configs(
+        fwd_loss_error_meta,
+        random_layer_config,
+        bwd_w_err_dict=bwd_w_err_dict,
+    )
+
+    return (
+        random_layer_config,
+        cur_effi_saving / baseline_efficiency,
+        estimate_loss_error,
     )

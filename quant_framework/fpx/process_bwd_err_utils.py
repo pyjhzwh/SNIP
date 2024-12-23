@@ -9,7 +9,6 @@ import torch
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from quant_framework.fpx.estimate_error_utils import frob_norm
-from process_fwd_loss_err import combine_meta
 
 
 def process_noise_diff_dict(
@@ -502,7 +501,15 @@ def process_bwd_err(
         total_w_error_dict = torch.load(
             save_w_err_dict_path, map_location="cpu", weights_only=False
         )
-        return total_w_error_dict
+        # get the loss difference from trainer_state.json
+        with open(f"{save_grad_dir_fwd}/0/trainer_state.json", "r") as f:
+            log_history = json.load(f)["log_history"]
+        baseline_loss = 0
+        for log in log_history:
+            if log["step"] == step:
+                baseline_loss = log["loss"]
+                break
+        return total_w_error_dict, baseline_loss
     os.makedirs(meta_dir_path, exist_ok=True)
 
     # get the difference of gradients when adding noise

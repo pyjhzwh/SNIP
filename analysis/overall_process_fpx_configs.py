@@ -11,7 +11,7 @@ import torch
 from quant_framework.fpx.estimate_error_utils import (
     get_combined_fpx_configs_and_err,
     get_best_fpx_configs_given_efficiency_budget,
-    get_random_fwd_fpx_configs,
+    get_random_fpx_configs,
 )
 from quant_framework.fpx.process_bwd_err_utils import process_bwd_err
 
@@ -36,6 +36,7 @@ save_grad_dir = os.environ.get(
 save_grad_dir_bwd = f"{save_grad_dir}/bwd_15.mlp.down_proj"
 save_grad_dir_fwd = f"{save_grad_dir}/fwd_15.mlp.down_proj"
 
+parent_dir_path = "/data3/panyj/llm_output/llama3_1b_1k/est_err_1k_deoutlier"
 meta_dir_path = (
     "/data3/panyj/llm_output/llama3_1b_1k/est_err_1k_deoutlier/loss_error_meta"
 )
@@ -54,10 +55,16 @@ def get_layer_names(num_layers: int, layer_types: List[str]) -> List[str]:
 
 def combine_meta(meta_list: List[Dict[str, Any]]):
     combined_meta = {}
+    k_keys_roi = ["fwd_loss_err", "fpx_configs", "M", "N", "K"]
     for meta in meta_list:
         for k, v in meta.items():
             if k not in combined_meta:
                 combined_meta[k] = v
+                # for k_key in v.keys(), pop out the keys that are not in k_keys_roi
+                if isinstance(v, dict):
+                    for k_key in list(v.keys()):
+                        if k_key not in k_keys_roi:
+                            v.pop(k_key)
             else:
                 for k_key in v.keys():
                     if k_key == "fwd_loss_err":
@@ -73,7 +80,7 @@ def combine_meta(meta_list: List[Dict[str, Any]]):
             if k_key == "fwd_loss_err":
                 fwd_loss_err = combined_meta[k][k_key]
                 combined_meta[k][k_key] = [err / len(meta_list) for err in fwd_loss_err]
-
+    # print(combined_meta)
     # get combined_fpx_configs
     final_meta = {}
     for k, v in combined_meta.items():
@@ -118,16 +125,6 @@ if __name__ == "__main__":
     # Parse the arguments
     args = parser.parse_args()
 
-    # Validating arguments based on conditions
-    if args.loss_budget is not None and args.loss_budget != 0:
-        if len(args.fp4_layer_type) > 0 or len(args.fp4_layer_id) > 0:
-            print(
-                "Error: If loss_budget is not 0, fp4_layer_type and fp4_layer_id must be empty."
-            )
-            sys.exit(1)
-
-    parent_dir_path = "/data3/panyj/llm_output/llama3_1b_1k/est_err_1k_deoutlier"
-    meta_dir_path = os.path.join(parent_dir_path, "loss_error_meta")
     meta_list = []
     for r in range(num_ranks):
         file_path = os.path.join(meta_dir_path, f"r{r}_s{step}.pt")
@@ -135,12 +132,11 @@ if __name__ == "__main__":
         meta_list.append(cur_meta)
 
     overall_fwd_loss_err_meta = combine_meta(meta_list)
-    # print(overall_fwd_loss_err_meta)
 
     if args.efficiency_saving is not None:
         target_efficiency_saving = args.efficiency_saving
         print(f"target_efficiency_saving: {target_efficiency_saving}")
-        save_dir = f"{parent_dir_path}/fpx_configs/efficiency_saving/{target_efficiency_saving}"
+        save_dir = f"{parent_dir_path}/fpx_configs/overall/efficiency_saving/{target_efficiency_saving}"
         os.makedirs(save_dir, exist_ok=True)
 
         # process bwd errors (no need to process fwd errors since they are already processed)
@@ -149,10 +145,10 @@ if __name__ == "__main__":
             layer_types,
             num_ranks,
             add_noise_num,
-            max_grad_norm,
             step,
             save_grad_dir_bwd,
             save_grad_dir_fwd,
+            meta_dir_path,
             noise_diff_dict_path,
             overall_fwd_loss_err_meta,
             save_w_err_dict_path=save_w_err_dict_path,
@@ -175,22 +171,24 @@ if __name__ == "__main__":
             os.path.join(save_dir, f"best.pt"),
         )
         print(
-            f"best    , efficiency_saving: {best_efficiency_saving:.4f}, estimate_loss_error: {best_loss_overall:.4f}"
+            f"best    , efficiency_saving: {best_efficiency_saving:.4f}, estimate_error: {best_loss_overall:.4f}"
         )
 
         for i in range(args.num_random):
             # get 5 random configs
             random_fpx_config, random_efficiency_saving, estimate_loss_error = (
-                get_random_fwd_fpx_configs(
+                get_random_fpx_configs(
                     overall_fwd_loss_err_meta,
+                    layer_names,
                     target_efficiency_saving=target_efficiency_saving,
                     seed=args.random_seed + i,
+                    bwd_w_err_dict=bwd_w_err_dict,
                 )
             )
             random_fpx_config["efficiency_saving"] = random_efficiency_saving
             random_fpx_config["estimate_loss_error"] = estimate_loss_error
             print(
-                f"random {i}, efficiency_saving: {random_efficiency_saving:.4f}, estimate_loss_error: {estimate_loss_error:.4f}"
+                f"random {i}, efficiency_saving: {random_efficiency_saving:.4f}, estimate_error: {estimate_loss_error:.4f}"
             )
             torch.save(
                 random_fpx_config,
