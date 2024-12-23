@@ -12,6 +12,7 @@ from quant_framework.fpx.estimate_error_utils import (
     get_combined_fpx_configs_and_err,
     get_best_fpx_configs_given_efficiency_budget,
     get_random_fpx_configs,
+    get_best_fpx_configs_rank_by_key_given_efficiency_budget,
 )
 from quant_framework.fpx.process_bwd_err_utils import process_bwd_err
 
@@ -55,7 +56,15 @@ def get_layer_names(num_layers: int, layer_types: List[str]) -> List[str]:
 
 def combine_meta(meta_list: List[Dict[str, Any]]):
     combined_meta = {}
-    k_keys_roi = ["fwd_loss_err", "fpx_configs", "M", "N", "K"]
+    k_keys_roi = [
+        "fwd_loss_err",
+        "fpx_configs",
+        "M",
+        "N",
+        "K",
+        "fwd_quant_error",
+        "bwd_quant_err",
+    ]
     for meta in meta_list:
         for k, v in meta.items():
             if k not in combined_meta:
@@ -67,7 +76,7 @@ def combine_meta(meta_list: List[Dict[str, Any]]):
                             v.pop(k_key)
             else:
                 for k_key in v.keys():
-                    if k_key == "fwd_loss_err":
+                    if k_key in ["fwd_loss_err", "fwd_quant_error", "bwd_quant_err"]:
                         fwd_loss_err = combined_meta[k][k_key]
                         fwd_loss_err = [
                             err + v[k_key][i] for i, err in enumerate(fwd_loss_err)
@@ -77,7 +86,7 @@ def combine_meta(meta_list: List[Dict[str, Any]]):
     # finally, avrage the combined meta
     for k, v in combined_meta.items():
         for k_key in v.keys():
-            if k_key == "fwd_loss_err":
+            if k_key in ["fwd_loss_err", "fwd_quant_error", "bwd_quant_err"]:
                 fwd_loss_err = combined_meta[k][k_key]
                 combined_meta[k][k_key] = [err / len(meta_list) for err in fwd_loss_err]
     # print(combined_meta)
@@ -88,8 +97,17 @@ def combine_meta(meta_list: List[Dict[str, Any]]):
         final_meta[k]["fpx_configs"], final_meta[k]["fwd_loss_err"] = (
             get_combined_fpx_configs_and_err(v["fpx_configs"], v["fwd_loss_err"])
         )
+        _, final_meta[k]["quant_err"] = get_combined_fpx_configs_and_err(
+            v["fpx_configs"],
+            [v["fwd_quant_error"][0], v["fwd_quant_error"][1], v["bwd_quant_err"]],
+        )
         for k_key in v.keys():
-            if k_key == "fpx_configs" or k_key == "fwd_loss_err":
+            if k_key in [
+                "fpx_configs",
+                "fwd_loss_err",
+                "fwd_quant_error",
+                "bwd_quant_err",
+            ]:
                 continue
             else:
                 final_meta[k][k_key] = v[k_key]
@@ -155,7 +173,7 @@ if __name__ == "__main__":
             max_grad_norm=max_grad_norm,
         )
         layer_names = get_layer_names(num_layers, layer_types)
-        best_fpx_config, best_loss_overall, best_efficiency_saving = (
+        best_fpx_config, best_err_overall, best_efficiency_saving = (
             get_best_fpx_configs_given_efficiency_budget(
                 overall_fwd_loss_err_meta,
                 bwd_w_err_dict,
@@ -165,13 +183,38 @@ if __name__ == "__main__":
             )
         )
         best_fpx_config["efficiency_saving"] = best_efficiency_saving
-        best_fpx_config["estimate_loss_error"] = best_loss_overall
+        best_fpx_config["estimate_loss_error"] = best_err_overall
         torch.save(
             best_fpx_config,
             os.path.join(save_dir, f"best.pt"),
         )
         print(
-            f"best    , efficiency_saving: {best_efficiency_saving:.4f}, estimate_error: {best_loss_overall:.4f}"
+            f"best     , efficiency_saving: {best_efficiency_saving:.4f}, estimate_error: {best_err_overall:.4f}"
+        )
+
+        # minimize quant_err given efficiency budget
+        (
+            best_quant_err_fpx_config,
+            best_quant_err_est_err,
+            best_quant_err_efficiency_saving,
+        ) = get_best_fpx_configs_rank_by_key_given_efficiency_budget(
+            overall_fwd_loss_err_meta,
+            bwd_w_err_dict,
+            layer_names,
+            rank_by_key="quant_err",
+            minimize_key=True,
+            efficiency_budget=target_efficiency_saving,
+        )
+        best_quant_err_fpx_config["efficiency_saving"] = (
+            best_quant_err_efficiency_saving
+        )
+        best_quant_err_fpx_config["estimate_loss_error"] = best_quant_err_est_err
+        torch.save(
+            best_quant_err_fpx_config,
+            os.path.join(save_dir, f"best_quant_err.pt"),
+        )
+        print(
+            f"quant_err, efficiency_saving: {best_quant_err_efficiency_saving:.4f}, estimate_error: {best_quant_err_est_err:.4f}"
         )
 
         for i in range(args.num_random):
@@ -188,7 +231,7 @@ if __name__ == "__main__":
             random_fpx_config["efficiency_saving"] = random_efficiency_saving
             random_fpx_config["estimate_loss_error"] = estimate_loss_error
             print(
-                f"random {i}, efficiency_saving: {random_efficiency_saving:.4f}, estimate_error: {estimate_loss_error:.4f}"
+                f"random {i} , efficiency_saving: {random_efficiency_saving:.4f}, estimate_error: {estimate_loss_error:.4f}"
             )
             torch.save(
                 random_fpx_config,

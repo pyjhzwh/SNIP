@@ -482,3 +482,61 @@ def get_random_fpx_configs(
         cur_effi_saving / baseline_efficiency,
         estimate_loss_error,
     )
+
+
+def get_best_fpx_configs_rank_by_key_given_efficiency_budget(
+    fwd_loss_error_meta: Dict[str, Any],
+    bwd_w_err_dict: Dict[str, Any],
+    layer_names: List[str],
+    rank_by_key: str,
+    minimize_key: bool = True,
+    efficiency_budget: float = 0.01,
+):
+    """
+    find the optimal fpx setting that minimize (or maximize) key while meeting efficiency budget
+    """
+    (
+        _,
+        _,
+        layer_efficiency_saving,
+        _,
+        baseline_efficiency,
+    ) = extract_efficiency_and_loss_from_meta(fwd_loss_error_meta)
+    fpx_configs = bwd_w_err_dict["fpx_configs"]
+
+    target_efficiency = baseline_efficiency * efficiency_budget
+    time_limit_mlip = 30.0
+    layer_efficiency_saving = np.array(layer_efficiency_saving)
+    layer_err = np.array(
+        [fwd_loss_error_meta[layer_name][rank_by_key] for layer_name in layer_names]
+    )
+    if not minimize_key:
+        layer_err = -layer_err
+    # minimize loss_err + w_err while satisfying target efficiency budget
+    # minimize loss error while satisfying target efficiency budget
+    solution, efficiency_saving_of_sol, best_error = knapsack_multi_choice_ILP(
+        -layer_err,  # minimize error needs -, since milp maximizes the target
+        -layer_efficiency_saving,  # sum_{i,k}(w_{i,j} x_{i,j}) >= W <=> -sum_{i,k}(w_{i,j} x_{i,j}) <= -W
+        -target_efficiency,
+        time_limit=time_limit_mlip,
+    )
+    best_error = -best_error
+    efficiency_saving_of_sol = -efficiency_saving_of_sol / baseline_efficiency
+    # convert 1-hot to index
+    solution_idx = np.argmax(solution, axis=1)
+    # best fpx configs per layer
+    best_layer_config = {}
+    for sol_idx, layer_name in zip(solution_idx, layer_names):
+        best_layer_config[layer_name] = fpx_configs[sol_idx]
+
+    estimate_fwd_bwd_error = get_estimate_error_for_configs(
+        fwd_loss_error_meta,
+        best_layer_config,
+        bwd_w_err_dict=bwd_w_err_dict,
+    )  # loss_err + w_err
+
+    return (
+        best_layer_config,
+        estimate_fwd_bwd_error,
+        efficiency_saving_of_sol,
+    )
