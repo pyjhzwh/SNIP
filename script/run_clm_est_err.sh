@@ -11,7 +11,7 @@ RUN_NAME=gpt2_estimate_quant_error_fp8_e4m3_tensorwise
 
 rm -r /data3/panyj/llm_output/${RUN_NAME}
 
-numactl -a -N 0 -m 0 /data3/panyj/anaconda3/envs/llm_venv/bin/torchrun --nproc_per_node 2 run_clm.py \
+numactl -a -N 0 -m 0 /data3/panyj/anaconda3/envs/llm_venv/bin/torchrun --nproc_per_node 2 ../run_clm.py \
     --output_dir /data3/panyj/llm_output/${RUN_NAME} \
     --model_name_or_path /data3/panyj/dataset/llm/models/gpt2 \
     --dataset_name /data3/panyj/dataset/llm/openwebtext \

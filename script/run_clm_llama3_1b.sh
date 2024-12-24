@@ -20,7 +20,7 @@ for name in "best" "random_0" "random_1" "random_2" "random_3" "random_4";
 do
 RUN_NAME=fpx_${LOSS_BUDGET}_${name}_additional_bf16
 rm -r /data3/panyj/llm_output/llama3_1b_1k_fp8_layers_1001/${RUN_NAME}
-numactl -a -N 0 -m 0 /data3/panyj/anaconda3/envs/llm_venv/bin/torchrun --nproc_per_node 1 run_clm.py \
+numactl -a -N 0 -m 0 /data3/panyj/anaconda3/envs/llm_venv/bin/torchrun --nproc_per_node 1 ../run_clm.py \
     --model_name_or_path /data6/panyj/dataset/llm/models/Llama-3.2-1B \
     --resume_from_checkpoint /data3/panyj/llm_output/llama3_1b_fpx_bf16/checkpoint-1000 \
     --output_dir /data3/panyj/llm_output/llama3_1b_1k_fp8_layers_1001/${RUN_NAME} \

@@ -23,7 +23,7 @@ echo fp8 ${layer_name}
 RUN_NAME=gpt2_fp8_${layer_name}
 rm -r /data3/panyj/llm_output/${RUN_NAME}
 
-numactl -a -N 0 -m 0 /data3/panyj/anaconda3/envs/llm_venv/bin/torchrun --nproc_per_node 2 run_clm.py \
+numactl -a -N 0 -m 0 /data3/panyj/anaconda3/envs/llm_venv/bin/torchrun --nproc_per_node 2 ../run_clm.py \
     --output_dir /data3/panyj/llm_output/${RUN_NAME} \
     --model_name_or_path /data3/panyj/dataset/llm/models/gpt2 \
     --dataset_name /data3/panyj/dataset/llm/openwebtext \
