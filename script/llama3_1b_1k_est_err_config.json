@@ -1,4 +1,9 @@
 {
+    "model_name_or_path": "/data6/panyj/dataset/llm/models/Llama-3.2-1B",
+    "resume_from_checkpoint": "/data3/panyj/llm_output/llama3_1b_fpx_bf16/checkpoint-1000",
+    "dataset_name": "/data6/panyj/dataset/llm/openwebtext",
+    "cache_dir": "/data6/panyj/dataset/llm",
+    "grouped_dataset_name": "/data6/panyj/dataset/llm/openwebtext/grouped",
     "num_layers": 16,
     "layer_types": [
         "self_attn.q_proj",
@@ -13,6 +18,6 @@
     "add_noise_num": 3,
     "max_grad_norm": 1.0,
     "step": 1001,
-    "save_grad_dir": "/data3/panyj/llm_output/stats/gradient",
-    "meta_parent_dir_path": "/data3/panyj/llm_output/llama3_1b_1k/est_err_1k_deoutlier"
+    "save_grad_dir": "/data6/panyj/llm_output/stats/gradient",
+    "meta_parent_dir_path": "/data6/panyj/llm_output/llama3_1b_1k_est_err"
 }

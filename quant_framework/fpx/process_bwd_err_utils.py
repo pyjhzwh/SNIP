@@ -68,7 +68,7 @@ def process_noise_diff_dict(
     return noise_diff_dict
 
 
-def process_ygrad2loss_frac(
+def process_loss2ygrad_frac(
     save_grad_dir_fwd,
     num_layers,
     layer_types,
@@ -103,7 +103,7 @@ def process_ygrad2loss_frac(
     last_layer_ygrad_noise_diff = last_layer_ygrad_noise_diff / num_ranks
     ygrad_noise_diff = last_layer_ygrad_noise_diff
 
-    ygrad2loss_frac = []
+    loss2ygrad_frac = []
     # get the loss difference from trainer_state.json
     with open(f"{save_grad_dir_fwd}/0/trainer_state.json", "r") as f:
         log_history = json.load(f)["log_history"]
@@ -123,8 +123,8 @@ def process_ygrad2loss_frac(
                 break
         loss_diff += abs(noised_loss - baseline_loss)
     loss_diff = loss_diff / add_noise_num
-    ygrad2loss_frac = ygrad_noise_diff / loss_diff
-    return ygrad2loss_frac, baseline_loss
+    loss2ygrad_frac = ygrad_noise_diff / loss_diff
+    return loss2ygrad_frac, baseline_loss
 
 
 def process_grad_norm_clip_coef(
@@ -155,7 +155,7 @@ def process_layer(
     meta_list,
     overall_fwd_loss_err_meta,
     noise_diff_dict,
-    ygrad2loss_frac,
+    loss2ygrad_frac,
     save_grad_dir_bwd,
     num_ranks,
     num_layers,
@@ -195,7 +195,7 @@ def process_layer(
                 len(x_fpx_configs), len(w_fpx_configs), len(ygrad_fpx_configs)
             )
             cur_layer_last_ygrad_err = (
-                cur_layer_loss_err * ygrad2loss_frac
+                cur_layer_loss_err * loss2ygrad_frac
             )  # last layer's ygrad error
 
             for r in range(num_ranks):
@@ -522,7 +522,7 @@ def process_bwd_err(
         add_noise_num,
     )
 
-    ygrad2loss_frac, baseline_loss = process_ygrad2loss_frac(
+    loss2ygrad_frac, baseline_loss = process_loss2ygrad_frac(
         save_grad_dir_fwd,
         num_layers,
         layer_types,
@@ -546,7 +546,7 @@ def process_bwd_err(
             meta_list,
             overall_fwd_loss_err_meta,
             noise_diff_dict,
-            ygrad2loss_frac,
+            loss2ygrad_frac,
             save_grad_dir_bwd,
             num_ranks,
             num_layers,
