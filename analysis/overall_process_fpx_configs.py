@@ -1,4 +1,5 @@
 import argparse
+import json
 import os
 import sys
 
@@ -16,34 +17,32 @@ from quant_framework.fpx.estimate_error_utils import (
 )
 from quant_framework.fpx.process_bwd_err_utils import process_bwd_err
 
-# modify the following configs if needed
-num_layers = 16
-layer_types = [
-    "self_attn.q_proj",
-    "self_attn.k_proj",
-    "self_attn.v_proj",
-    "self_attn.o_proj",
-    "mlp.gate_proj",
-    "mlp.up_proj",
-    "mlp.down_proj",
-]
-num_ranks = 1
-add_noise_num = 3
-max_grad_norm = 1.0
-step = 1001
-save_grad_dir = os.environ.get(
-    "SAVE_GRAD_DIR", "/data3/panyj/llm_output/stats/gradient"
-)
-save_grad_dir_bwd = f"{save_grad_dir}/bwd_15.mlp.down_proj"
-save_grad_dir_fwd = f"{save_grad_dir}/fwd_15.mlp.down_proj"
+# # modify the following configs if needed
+# num_layers = 16
+# layer_types = [
+#     "self_attn.q_proj",
+#     "self_attn.k_proj",
+#     "self_attn.v_proj",
+#     "self_attn.o_proj",
+#     "mlp.gate_proj",
+#     "mlp.up_proj",
+#     "mlp.down_proj",
+# ]
+# num_ranks = 1
+# add_noise_num = 3
+# max_grad_norm = 1.0
+# step = 1001
+# save_grad_dir = os.environ.get(
+#     "SAVE_GRAD_DIR", "/data3/panyj/llm_output/stats/gradient"
+# )
+# save_grad_dir_bwd = f"{save_grad_dir}/bwd_15.mlp.down_proj"
+# save_grad_dir_fwd = f"{save_grad_dir}/fwd_15.mlp.down_proj"
 
-parent_dir_path = "/data3/panyj/llm_output/llama3_1b_1k/est_err_1k_deoutlier"
-meta_dir_path = (
-    "/data3/panyj/llm_output/llama3_1b_1k/est_err_1k_deoutlier/loss_error_meta"
-)
-# get the difference of gradients when adding noise
-noise_diff_dict_path = f"{save_grad_dir_bwd}/noise_ygrad_diff_dict_0.05.pt"
-save_w_err_dict_path = f"{meta_dir_path}/w_err_dict.pt"
+# meta_parent_dir_path = "/data3/panyj/llm_output/llama3_1b_1k/est_err_1k_deoutlier"
+# meta_dir_path = f"{meta_parent_dir_path}/loss_error_meta"
+# # get the difference of gradients when adding noise
+# noise_diff_dict_path = f"{save_grad_dir_bwd}/noise_ygrad_diff_dict_0.05.pt"
+# save_w_err_dict_path = f"{meta_dir_path}/w_err_dict.pt"
 
 
 def get_layer_names(num_layers: int, layer_types: List[str]) -> List[str]:
@@ -121,6 +120,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Generate fpx configs.")
 
     # Defining arguments
+    parser.add_argument("--config_file", type=str, help="Path to the config json file")
     parser.add_argument(
         "--efficiency_saving",
         type=float,
@@ -143,6 +143,26 @@ if __name__ == "__main__":
     # Parse the arguments
     args = parser.parse_args()
 
+    # load json config file
+    with open(args.config_file, "r") as f:
+        config = json.load(f)
+    num_layers = config["num_layers"]
+    layer_types = config["layer_types"]
+    num_ranks = config["num_ranks"]
+    add_noise_num = config["add_noise_num"]
+    max_grad_norm = config["max_grad_norm"]
+    step = config["step"]
+    save_grad_dir = config["save_grad_dir"]
+    meta_parent_dir_path = config["meta_parent_dir_path"]
+
+    last_layer_key = f"{num_layers - 1}.{layer_types[-1]}"
+    save_grad_dir_bwd = f"{save_grad_dir}/bwd_{last_layer_key}"
+    save_grad_dir_fwd = f"{save_grad_dir}/fwd_{last_layer_key}"
+
+    meta_dir_path = f"{meta_parent_dir_path}/loss_error_meta"
+    noise_diff_dict_path = f"{save_grad_dir_bwd}/noise_ygrad_diff_dict.pt"
+    save_w_err_dict_path = f"{meta_dir_path}/w_err_dict.pt"
+
     meta_list = []
     for r in range(num_ranks):
         file_path = os.path.join(meta_dir_path, f"r{r}_s{step}.pt")
@@ -154,7 +174,7 @@ if __name__ == "__main__":
     if args.efficiency_saving is not None:
         target_efficiency_saving = args.efficiency_saving
         print(f"target_efficiency_saving: {target_efficiency_saving}")
-        save_dir = f"{parent_dir_path}/fpx_configs/overall/efficiency_saving/{target_efficiency_saving}"
+        save_dir = f"{meta_parent_dir_path}/fpx_configs/overall/efficiency_saving/{target_efficiency_saving}"
         os.makedirs(save_dir, exist_ok=True)
 
         # process bwd errors (no need to process fwd errors since they are already processed)
