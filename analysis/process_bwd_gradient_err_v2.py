@@ -26,7 +26,7 @@ layer_types = [
     "mlp.down_proj",
 ]
 num_ranks = 1
-add_noise_num = 1
+add_noise_num = 3
 max_grad_norm = 1.0
 step = 1001
 
@@ -38,7 +38,7 @@ os.makedirs(meta_dir_path, exist_ok=True)
 
 save_grad_dir_bwd = f"{save_grad_dir}/bwd_15.mlp.down_proj"
 # get the difference of gradients when adding noise
-noise_diff_dict_path = f"{save_grad_dir_bwd}/noise_ygrad_diff_dict.pt"
+noise_diff_dict_path = f"{save_grad_dir_bwd}/noise_ygrad_diff_dict_0.05.pt"
 if os.path.exists(noise_diff_dict_path):
     noise_diff_dict = torch.load(
         noise_diff_dict_path, map_location="cpu", weights_only=False
@@ -95,6 +95,7 @@ for r in range(num_ranks):
         map_location="cpu",
         weights_only=False,
     ).to(torch.float32)
+    print(f"{save_grad_dir}/0/{last_layer_key}.ygrad.r_{r}.pt")
     total_frob_ygrad_diff = 0
     total_frob_first_layer_ygrad_diff = 0
     for add_noise in range(1, 1 + add_noise_num):
@@ -112,7 +113,7 @@ for r in range(num_ranks):
     last_layer_ygrad_noise_diff += total_frob_ygrad_diff
 last_layer_ygrad_noise_diff = last_layer_ygrad_noise_diff / num_ranks
 ygrad_noise_diff = last_layer_ygrad_noise_diff
-
+exit()
 ygrad2loss_frac = []
 # get the loss difference from trainer_state.json
 with open(f"{save_grad_dir}/0/trainer_state.json", "r") as f:
