@@ -9,7 +9,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Generate fpx configs.")
 
     # Defining arguments
-    parser.add_argument("--config_file", type=str, help="Path to the config json file")
+    parser.add_argument(
+        "--config_file", type=str, required=True, help="Path to the config json file"
+    )
 
     # Parse the arguments
     args = parser.parse_args()

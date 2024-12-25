@@ -174,7 +174,7 @@ if __name__ == "__main__":
     if args.efficiency_saving is not None:
         target_efficiency_saving = args.efficiency_saving
         print(f"target_efficiency_saving: {target_efficiency_saving}")
-        save_dir = f"{meta_parent_dir_path}/fpx_configs/overall/efficiency_saving/{target_efficiency_saving}"
+        save_dir = f"{meta_parent_dir_path}/fpx_configs/efficiency_saving/{target_efficiency_saving}"
         os.makedirs(save_dir, exist_ok=True)
 
         # process bwd errors (no need to process fwd errors since they are already processed)

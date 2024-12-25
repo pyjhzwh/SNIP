@@ -307,7 +307,7 @@ def get_estimate_error_for_configs(
         idx = loss_error_meta[k]["fpx_configs"].index(fpx_config)
         total_error += loss_error_meta[k]["fwd_loss_err"][idx]  # fwd loss_err
         if bwd_w_err_dict is not None:
-            total_error += bwd_w_err_dict[k][idx]  # bwd w_err
+            total_error += 0.1 * bwd_w_err_dict[k][idx]  # bwd w_err
 
     return total_error
 
@@ -396,7 +396,7 @@ def get_best_fpx_configs_given_efficiency_budget(
     # w_err already normalized by w_norm
     layer_w_err = np.array([bwd_w_err_dict[layer_name] for layer_name in layer_names])
     # err due to quantization is the (weighted) sum of loss_err and w_err
-    layer_err = layer_loss_err + layer_w_err
+    layer_err = layer_loss_err + 0.1 * layer_w_err
     # minimize loss_err + w_err while satisfying target efficiency budget
     # minimize loss error while satisfying target efficiency budget
     solution, efficiency_saving_of_sol, best_error = knapsack_multi_choice_ILP(

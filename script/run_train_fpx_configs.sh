@@ -1,0 +1,142 @@
+#!/bin/sh
+
+export CUDA_VISIBLE_DEVICES=2
+export CUBLAS_WORKSPACE_CONFIG=:4096:8  # for deterministic
+
+# Parse arguments
+efficiency_saving=""
+config_file=""
+while [[ "$#" -gt 0 ]]; do
+    case $1 in
+        --config_file) config_file="$2"; shift ;;
+        --efficiency_saving) efficiency_saving="$2"; shift ;;
+        *) echo "Unknown parameter passed: $1"; exit 1 ;;
+    esac
+    shift
+done
+
+if [[ -z "$config_file" ]]; then
+    echo "Error: --config_file is required."
+    exit 1
+fi
+
+# Set environment variables
+export CUDA_VISIBLE_DEVICES=2
+export CUBLAS_WORKSPACE_CONFIG=:4096:8  # for deterministic runs
+
+# Load configuration from JSON
+meta_parent_dir_path=$(jq -r '.meta_parent_dir_path' "$config_file")
+num_ranks=$(jq '.num_ranks' "$config_file")
+add_noise_num=$(jq '.add_noise_num' "$config_file")
+save_grad_dir_parent=$(jq -r '.save_grad_dir' "$config_file")
+num_layers=$(jq '.num_layers' "$config_file")
+layer_types=$(jq -c '.layer_types' "$config_file")
+model_name_or_path=$(jq -r '.model_name_or_path' "$config_file")
+resume_from_checkpoint=$(jq -r '.resume_from_checkpoint' "$config_file")
+dataset_name=$(jq -r '.dataset_name' "$config_file")
+cache_dir=$(jq -r '.cache_dir' "$config_file")
+grouped_dataset_name=$(jq -r '.grouped_dataset_name' "$config_file")
+max_steps=$(jq '.max_steps' "$config_file")
+num_random=$(jq '.num_random' "$config_file")
+wandb_project=$(jq -r '.wandb_project' "$config_file")
+
+# Set additional environment variables
+export WANDB_PROJECT="$wandb_project"
+
+# Check if efficiency_saving is provided
+if [[ -z "$efficiency_saving" ]]; then
+    run_name="bf16"
+    output_dir="${meta_parent_dir_path}/../${run_name}"
+
+    # Define the command
+    cmd=(
+        "/data3/panyj/anaconda3/envs/llm_venv/bin/torchrun"
+        "--nproc_per_node=${num_ranks}"
+        "run_clm.py"
+        "--model_name_or_path=${model_name_or_path}"
+        "--resume_from_checkpoint=${resume_from_checkpoint}"
+        "--output_dir=${output_dir}"
+        "--dataset_name=${dataset_name}"
+        "--cache_dir=${cache_dir}"
+        "--grouped_dataset_name=${grouped_dataset_name}"
+        "--preprocessing_num_workers=32"
+        "--do_train"
+        "--do_eval"
+        "--dataloader_num_workers=8"
+        "--per_device_train_batch_size=4"
+        "--per_device_eval_batch_size=4"
+        "--bf16"
+        "--bf16_full_eval"
+        "--lr_scheduler_type=constant"
+        "--learning_rate=0"
+        "--weight_decay=1e-1"
+        "--adam_beta1=0.9"
+        "--adam_beta2=0.95"
+        "--max_grad_norm=1.0"
+        "--trust_remote_code=True"
+        "--max_steps=${max_steps}"
+        "--logging_steps=1"
+        "--max_eval_samples=1000"
+        "--save_steps=1000"
+        "--debug=underflow_overflow"
+        "--run_name=${run_name}"
+        "--report_to=wandb"
+    )
+
+    # Run the command
+    echo "Running training for ${run_name}..."
+    "${cmd[@]}"
+
+else
+    # Run fpx experiments for the given efficiency_saving
+    # exp_names=("best" "best_quant_err")
+    # for i in $(seq 0 $((num_random - 1))); do
+    #     exp_names+=("random_${i}")
+    # done
+    exp_names=("best")
+
+    for name in "${exp_names[@]}"; do
+        output_dir="${meta_parent_dir_path}/../fpx_${efficiency_saving}_${name}"
+
+        # Define the command
+        cmd=(
+            "/data3/panyj/anaconda3/envs/llm_venv/bin/torchrun"
+            "--nproc_per_node=${num_ranks}"
+            "run_clm.py"
+            "--model_name_or_path=${model_name_or_path}"
+            "--resume_from_checkpoint=${resume_from_checkpoint}"
+            "--output_dir=${output_dir}"
+            "--dataset_name=${dataset_name}"
+            "--cache_dir=${cache_dir}"
+            "--grouped_dataset_name=${grouped_dataset_name}"
+            "--preprocessing_num_workers=32"
+            "--do_train"
+            "--do_eval"
+            "--dataloader_num_workers=8"
+            "--per_device_train_batch_size=4"
+            "--per_device_eval_batch_size=4"
+            "--bf16"
+            "--bf16_full_eval"
+            "--lr_scheduler_type=constant"
+            "--learning_rate=0"
+            "--weight_decay=1e-1"
+            "--adam_beta1=0.9"
+            "--adam_beta2=0.95"
+            "--max_grad_norm=1.0"
+            "--trust_remote_code=True"
+            "--max_steps=${max_steps}"
+            "--logging_steps=1"
+            "--max_eval_samples=1000"
+            "--save_steps=1000"
+            "--debug=underflow_overflow"
+            "--run_name=${efficiency_saving}_${name}"
+            "--report_to=wandb"
+            "--fpx=True"
+            "--fpx_config_file=${meta_parent_dir_path}/fpx_configs/efficiency_saving/${efficiency_saving}/${name}.pt"
+        )
+
+        # Run the command
+        echo "Running training for ${efficiency_saving}_${name}..."
+        "${cmd[@]}"
+    done
+fi

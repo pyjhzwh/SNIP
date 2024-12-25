@@ -84,17 +84,17 @@ class _FPXLinear(torch.autograd.Function):
             fwd_quant_error[0] = get_quant_error(
                 inp,
                 candidate_fpx_configs[0],
-                use_deoutlier=True,
+                # use_deoutlier=True,
             )
             fwd_quant_error[1] = get_quant_error(
                 weight,
                 candidate_fpx_configs[1],
-                use_deoutlier=True,
+                # use_deoutlier=True,
             )
 
             # frob_norm of input and weight
             loss_error_meta[name]["frob_norm"] = [
-                frob_norm(deoutlier(inp), dim=-1),
+                frob_norm(inp, dim=-1),
                 frob_norm(weight),
                 frob_norm(output),
             ]
@@ -223,12 +223,12 @@ class _FPXLinear(torch.autograd.Function):
 
         if ctx.estimate_quant_error:
             # rowwise estimation for xgrad and wgrad
-            xgrad_deoutlier = deoutlier(xgrad)
-            wgrad_deoutlier = deoutlier(wgrad)
+            # xgrad_deoutlier = deoutlier(xgrad)
+            # wgrad_deoutlier = deoutlier(wgrad)
             grad_output_deoutlier = deoutlier(grad_output)
-            xgrad_norm = frob_norm(xgrad_deoutlier, dim=-1)
+            xgrad_norm = frob_norm(xgrad, dim=-1)
             xgrad_numel = xgrad.shape[-1]
-            wgrad_norm = frob_norm(wgrad_deoutlier, dim=-1)
+            wgrad_norm = frob_norm(wgrad, dim=-1)
             wgrad_numel = wgrad.shape[-1]
             loss_err_x = get_estimate_error(
                 ctx.fwd_quant_error[0], xgrad_norm, xgrad_numel
@@ -287,8 +287,8 @@ class _FPXLinear(torch.autograd.Function):
                 bwd_quant_error_colwise,
                 frob_norm_grad_output_colwise,
                 frob_norm_grad_output_rowwise,
-                xgrad_deoutlier,
-                wgrad_deoutlier,
+                # xgrad_deoutlier,
+                # wgrad_deoutlier,
                 inp_deoutlier,
             )
 
