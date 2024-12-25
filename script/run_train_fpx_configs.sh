@@ -88,12 +88,11 @@ if [[ -z "$efficiency_saving" ]]; then
     "${cmd[@]}"
 
 else
-    # Run fpx experiments for the given efficiency_saving
-    # exp_names=("best" "best_quant_err")
-    # for i in $(seq 0 $((num_random - 1))); do
-    #     exp_names+=("random_${i}")
-    # done
-    exp_names=("best")
+    Run fpx experiments for the given efficiency_saving
+    exp_names=("best" "best_quant_err")
+    for i in $(seq 0 $((num_random - 1))); do
+        exp_names+=("random_${i}")
+    done
 
     for name in "${exp_names[@]}"; do
         output_dir="${meta_parent_dir_path}/../fpx_${efficiency_saving}_${name}"

@@ -19,5 +19,8 @@
     "max_grad_norm": 1.0,
     "step": 1001,
     "save_grad_dir": "/data6/panyj/llm_output/stats/gradient",
-    "meta_parent_dir_path": "/data6/panyj/llm_output/llama3_1b_1k_est_err"
+    "meta_parent_dir_path": "/data6/panyj/llm_output/llama3_1b_1k_est_err",
+    "wandb_project": "llama3_1b_1k",
+    "num_random": 5,
+    "max_steps": 1500
 }
