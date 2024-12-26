@@ -29,6 +29,7 @@ def cast_to_fpx_repre_dynamic_scale(
     x: torch.Tensor,
     fpx_scheme: str,
     rowwise_quant: bool = False,
+    sr_rounding: bool = False,
 ) -> torch.Tensor:
     x_in_dtype = x.dtype
     if fpx_scheme == "bf16":
@@ -49,13 +50,13 @@ def cast_to_fpx_repre_dynamic_scale(
     x = x * scale
     ebits, mbits = FPX_TYPE[fpx_scheme]
     if x.dtype == torch.float32:
-        x_fpx = fp32_to_fpx_fake_quant(x, ebits, mbits)
+        x_fpx = fp32_to_fpx_fake_quant(x, ebits, mbits, sr_rounding)
         x_fpx_fp32 = fpx_to_fp32_fake_quant(x_fpx, ebits, mbits)
         x_fpx_fp32 = x_fpx_fp32 * scale_inv
         x_fpx_repre = x_fpx_fp32.to(x_in_dtype)
         del x_fpx, x_fpx_fp32
     elif x.dtype == torch.bfloat16:
-        x_fpx = bf16_to_fpx_fake_quant(x, ebits, mbits)
+        x_fpx = bf16_to_fpx_fake_quant(x, ebits, mbits, sr_rounding)
         x_fpx_bf16 = fpx_to_bf16_fake_quant(x_fpx, ebits, mbits)
         x_fpx_bf16 = x_fpx_bf16 * scale_inv
         x_fpx_repre = x_fpx_bf16.to(x_in_dtype)
@@ -72,6 +73,7 @@ def cast_to_fpx_repre(
     fp8_tensor,
     fpx_scheme: str,
     rowwise_quant: bool = False,
+    sr_rounding: bool = False,
 ) -> torch.Tensor:
     x_in_dtype = x.dtype
     if not rowwise_quant:
@@ -83,13 +85,13 @@ def cast_to_fpx_repre(
     x = x * scale
     ebits, mbits = FPX_TYPE[fpx_scheme]
     if x.dtype == torch.float32:
-        x_fpx = fp32_to_fpx_fake_quant(x, ebits, mbits)
+        x_fpx = fp32_to_fpx_fake_quant(x, ebits, mbits, sr_rounding)
         x_fpx_fp32 = fpx_to_fp32_fake_quant(x_fpx, ebits, mbits)
         x_fpx_fp32 = x_fpx_fp32 * scale_inv
         x_fpx_repre = x_fpx_fp32.to(x_in_dtype)
         del x_fpx, x_fpx_fp32
     elif x.dtype == torch.bfloat16:
-        x_fpx = bf16_to_fpx_fake_quant(x, ebits, mbits)
+        x_fpx = bf16_to_fpx_fake_quant(x, ebits, mbits, sr_rounding)
         x_fpx_bf16 = fpx_to_bf16_fake_quant(x_fpx, ebits, mbits)
         x_fpx_bf16 = x_fpx_bf16 * scale_inv
         x_fpx_repre = x_fpx_bf16.to(x_in_dtype)
@@ -104,6 +106,7 @@ def fp32_to_fpx_fake_quant(
     x: torch.Tensor,
     ebits: int,
     mbits: int,
+    sr_rounding: bool = False,  # stochastic rounding
 ) -> torch.Tensor:
     """
     Casts a tensor from Fp32 to FPx using fake quantization. Make sure x is already scaled.
@@ -165,6 +168,34 @@ def fp32_to_fpx_fake_quant(
     saturate_mask = torch.logical_and(x >= max_normal, torch.logical_not(naninf_mask))
     subnormal_mask = torch.logical_and(x < min_normal, torch.logical_not(naninf_mask))
     normal_mask = torch.logical_not(torch.logical_or(saturate_mask, subnormal_mask))
+
+    # https://github.com/pytorch/ao/blob/cfa53300c974b01f24d27aceb5678b3ea06e436f/torchao/prototype/custom_fp_utils.py
+    if sr_rounding:
+        # generate a shifting tensor for subnormal values
+        shifting_tensor = torch.zeros_like(x, device=x.device)
+        shifting_tensor = torch.where(subnormal_mask, min_normal, shifting_tensor)
+
+        # shift the subnormal values to normal range
+        x += shifting_tensor
+
+        # view x as int32
+        x = x.view(torch.int32)
+
+        # generate a 32-bit integer
+        rand_values = torch.randint(
+            low=0, high=2**32 - 1, size=x.size(), device=x.device
+        )
+        # zero out the leading (1 + 8 + mbits) bits
+        rand_mask = (1 << (MBITS_FP32 - mbits)) - 1
+        # add the random bits
+        x += rand_values & rand_mask
+
+        # take the leading (1 + 8 + mbits) bits
+        x = x & (~rand_mask)
+        x = x.view(torch.float32)
+
+        # shift the subnormal values back
+        x -= shifting_tensor
 
     # handle subnormals, shift the mantissa and rounds
     x_subnormal = x + subnormal_float
@@ -280,6 +311,7 @@ def bf16_to_fpx_fake_quant(
     x: torch.Tensor,
     ebits: int,
     mbits: int,
+    sr_rounding: bool = False,  # stochastic rounding
 ) -> torch.Tensor:
     """
     Casts a tensor from bf16 to FPx using fake quantization. Make sure x is already scaled.
@@ -341,6 +373,34 @@ def bf16_to_fpx_fake_quant(
     saturate_mask = torch.logical_and(x >= max_normal, torch.logical_not(naninf_mask))
     subnormal_mask = torch.logical_and(x < min_normal, torch.logical_not(naninf_mask))
     normal_mask = torch.logical_not(torch.logical_or(saturate_mask, subnormal_mask))
+
+    # https://github.com/pytorch/ao/blob/cfa53300c974b01f24d27aceb5678b3ea06e436f/torchao/prototype/custom_fp_utils.py
+    if sr_rounding:
+        # generate a shifting tensor for subnormal values
+        shifting_tensor = torch.zeros_like(x, device=x.device)
+        shifting_tensor = torch.where(subnormal_mask, min_normal, shifting_tensor)
+
+        # shift the subnormal values to normal range
+        x += shifting_tensor
+
+        # view x as int16
+        x = x.view(torch.int16)
+
+        # generate a 16-bit integer
+        rand_values = torch.randint(
+            low=0, high=2**16 - 1, size=x.size(), device=x.device
+        )
+        # zero out the leading (1 + 8 + mbits) bits
+        rand_mask = (1 << (MBITS_BF16 - mbits)) - 1
+        # add the random bits
+        x += rand_values & rand_mask
+
+        # take the leading (1 + 8 + mbits) bits
+        x = x & (~rand_mask)
+        x = x.view(torch.bfloat16)
+
+        # shift the subnormal values back
+        x -= shifting_tensor
 
     # handle subnormals, shift the mantissa and rounds
     x_subnormal = x + subnormal_float

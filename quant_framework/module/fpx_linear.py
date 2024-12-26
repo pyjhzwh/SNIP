@@ -60,10 +60,14 @@ class _FPXLinear(torch.autograd.Function):
         if fpx:
             # fpx both input and weights
             fpx_inp = cast_to_fpx_repre_dynamic_scale(
-                inp, fpx_configs[0].fpx_format, fpx_configs[0].rowwise_quant
+                inp,
+                fpx_configs[0].fpx_format,
+                fpx_configs[0].rowwise_quant,
             )
             fpx_weight = cast_to_fpx_repre_dynamic_scale(
-                weight, fpx_configs[1].fpx_format, fpx_configs[1].rowwise_quant
+                weight,
+                fpx_configs[1].fpx_format,
+                fpx_configs[1].rowwise_quant,
             )
             inp.data.copy_(fpx_inp.data)
             weight.data.copy_(fpx_weight.data)
@@ -150,6 +154,7 @@ class _FPXLinear(torch.autograd.Function):
                 grad_output,
                 ctx.fpx_configs[2].fpx_format,
                 ctx.fpx_configs[2].rowwise_quant,
+                ctx.fpx_configs[2].bits < 8,  # gradient fp4 needs schochastic rouding
             )
             grad_output.data.copy_(fpx_grad_output.data)
 
@@ -158,12 +163,14 @@ class _FPXLinear(torch.autograd.Function):
                 grad_output,
                 ctx.candidate_fpx_configs[2],
                 use_deoutlier=True,
+                sr_rounding=True,
             )
             bwd_quant_error_colwise = get_quant_error(
                 grad_output,
                 ctx.candidate_fpx_configs[2],
                 dim=0,
                 use_deoutlier=True,
+                sr_rounding=True,
             )
 
         if ctx.add_noise > 0 and ctx.name == ctx.add_noise_bwd_layer_name:

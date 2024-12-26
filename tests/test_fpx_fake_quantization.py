@@ -1,6 +1,9 @@
 import struct
 
 import torch
+import sys
+
+sys.path.append("../")
 from quant_framework.fpx.fpx_fake_quantization import (
     FPX_TYPE,
     fp32_to_fpx_fake_quant,
@@ -14,7 +17,7 @@ def binary(num):
     return "".join("{:0>8b}".format(c) for c in struct.pack("!f", num))
 
 
-torch.manual_seed(0)
+torch.manual_seed(1)
 x = torch.randn(1024, dtype=torch.float32, device="cuda")
 for key, value in FPX_TYPE.items():
     ebits, mbits = value[0], value[1]
@@ -24,11 +27,18 @@ for key, value in FPX_TYPE.items():
     scale = max_fpx / amax
     x_fpx = fp32_to_fpx_fake_quant(x * scale, ebits, mbits)
     x_fpx_fp32 = fpx_to_fp32_fake_quant(x_fpx, ebits, mbits) / scale
+    if "fp4" in key:
+        x_fpx_sr = fp32_to_fpx_fake_quant(x * scale, ebits, mbits, True)
+        x_fpx_fp32_sr = fpx_to_fp32_fake_quant(x_fpx_sr, ebits, mbits) / scale
+        assert not torch.eq(x_fpx, x_fpx_sr).all()
+        assert not torch.eq(x_fpx_fp32, x_fpx_fp32_sr).all()
 
     exp_bias = 2 ** (ebits - 1) - 1
     atol = pow(2, exp_bias - mbits - 1)  # subnormal / 2.0
     rtol = pow(2, -mbits - 1)  # machine epsilon
     torch.testing.assert_close(x_fpx_fp32, x, atol=atol, rtol=rtol)
+    if "fp4" in key:
+        torch.testing.assert_close(x_fpx_fp32_sr, x, atol=atol, rtol=rtol)
 print(f"fp32 passed test of {list(FPX_TYPE.keys())}")
 
 x = torch.randn(1024, dtype=torch.bfloat16, device="cuda")
@@ -41,9 +51,16 @@ for key, value in FPX_TYPE.items():
     scale = 1.0  # (max_fpx / amax).to(torch.float32)
     x_fpx = bf16_to_fpx_fake_quant(x * scale, ebits, mbits)
     x_fpx_bf16 = fpx_to_bf16_fake_quant(x_fpx, ebits, mbits) / scale
+    if "fp4" in key:
+        x_fpx_sr = bf16_to_fpx_fake_quant(x * scale, ebits, mbits, True)
+        x_fpx_bf16_sr = fpx_to_bf16_fake_quant(x_fpx_sr, ebits, mbits) / scale
+        assert not torch.eq(x_fpx, x_fpx_sr).all()
+        assert not torch.eq(x_fpx_bf16, x_fpx_bf16_sr).all()
 
     exp_bias = 2 ** (ebits - 1) - 1
     atol = pow(2, exp_bias - mbits - 1)  # subnormal / 2.0
     rtol = pow(2, -mbits - 1)  # machine epsilon
     torch.testing.assert_close(x_fpx_bf16, x, atol=atol, rtol=rtol)
+    if "fp4" in key:
+        torch.testing.assert_close(x_fpx_bf16_sr, x, atol=atol, rtol=rtol)
 print(f"bf16 passed test of {list(FPX_TYPE.keys())}")

@@ -33,11 +33,15 @@ def get_quant_error(
     fpx_configs: List[FPXConfig],
     dim: int = -1,
     use_deoutlier: bool = False,
+    sr_rounding: bool = False,
 ) -> torch.Tensor:
     quant_errors = []
     for fpx_config in fpx_configs:
         x_fpx_repre = cast_to_fpx_repre_dynamic_scale(
-            x, fpx_config.fpx_format, fpx_config.rowwise_quant
+            x,
+            fpx_config.fpx_format,
+            fpx_config.rowwise_quant,
+            fpx_config.bits < 8 and sr_rounding,
         )
         x_diff = x - x_fpx_repre
         if use_deoutlier:
