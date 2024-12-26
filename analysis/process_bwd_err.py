@@ -78,7 +78,7 @@ def process_ygrad2loss_frac(
     step,
 ):
     # get ygrad difference on the last layer, and get the loss difference accordingly
-    last_layer_ygrad_noise_diff = 0
+    last_layer_ygrad_noise_diff = torch.zeros(num_ranks)
     last_layer_key = f"{num_layers - 1}.{layer_types[-1]}"
     for r in range(num_ranks):
         baseline_ygrad = torch.load(
@@ -100,29 +100,31 @@ def process_ygrad2loss_frac(
         total_frob_first_layer_ygrad_diff = math.sqrt(
             total_frob_first_layer_ygrad_diff / add_noise_num
         )
-        last_layer_ygrad_noise_diff += total_frob_ygrad_diff
-    last_layer_ygrad_noise_diff = last_layer_ygrad_noise_diff / num_ranks
+        last_layer_ygrad_noise_diff[r] += total_frob_ygrad_diff
+    # last_layer_ygrad_noise_diff = last_layer_ygrad_noise_diff / num_ranks
     ygrad_noise_diff = last_layer_ygrad_noise_diff
 
     ygrad2loss_frac = []
     # get the loss difference from trainer_state.json
     with open(f"{save_grad_dir_fwd}/0/trainer_state.json", "r") as f:
         log_history = json.load(f)["log_history"]
-    baseline_loss = 0
+    baseline_loss = torch.zeros(num_ranks)
     for log in log_history:
         if log["step"] == step:
-            baseline_loss = log["loss"]
+            baseline_loss = torch.tensor([log[f"loss_r{i}"] for i in range(num_ranks)])
             break
-    loss_diff = 0
+    loss_diff = torch.zeros(num_ranks)
     for add_noise in range(1, 1 + add_noise_num):
         with open(f"{save_grad_dir_fwd}/{add_noise}/trainer_state.json", "r") as f:
             noised_log_history = json.load(f)["log_history"]
-        noised_loss = 0
+        noised_loss = torch.zeros(num_ranks)
         for log in noised_log_history:
             if log["step"] == step:
-                noised_loss = log["loss"]
+                noised_loss = torch.tensor(
+                    [log[f"loss_r{i}"] for i in range(num_ranks)]
+                )
                 break
-        loss_diff += abs(noised_loss - baseline_loss)
+        loss_diff += torch.abs(noised_loss - baseline_loss)
     loss_diff = loss_diff / add_noise_num
     ygrad2loss_frac = ygrad_noise_diff / loss_diff
     return ygrad2loss_frac
@@ -192,11 +194,11 @@ def process_layer(
             cur_layer_loss_err = cur_layer_loss_err.reshape(
                 len(x_fpx_configs), len(w_fpx_configs), len(ygrad_fpx_configs)
             )
-            cur_layer_last_ygrad_err = (
-                cur_layer_loss_err * ygrad2loss_frac
-            )  # last layer's ygrad error
 
             for r in range(num_ranks):
+                cur_layer_last_ygrad_err = (
+                    cur_layer_loss_err * ygrad2loss_frac[r]
+                )  # last layer's ygrad error
                 cur_layer_ygrad_diff = noise_diff_dict[key][r]
                 # for current layer's xgrad and wgrad
                 (

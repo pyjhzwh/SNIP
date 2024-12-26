@@ -16,10 +16,6 @@ if __name__ == "__main__":
     # Parse the arguments
     args = parser.parse_args()
 
-    # Set environment variables
-    os.environ["CUDA_VISIBLE_DEVICES"] = "2"
-    os.environ["CUBLAS_WORKSPACE_CONFIG"] = ":4096:8"  # for deterministic
-
     # Load configuration from JSON
     with open(args.config_file, "r") as f:
         config = json.load(f)
@@ -36,6 +32,10 @@ if __name__ == "__main__":
     dataset_name = config["dataset_name"]
     cache_dir = config["cache_dir"]
     grouped_dataset_name = config["grouped_dataset_name"]
+
+    # Set environment variables
+    os.environ["CUDA_VISIBLE_DEVICES"] = ",".join([str(i) for i in range(num_ranks)])
+    os.environ["CUBLAS_WORKSPACE_CONFIG"] = ":4096:8"  # for deterministic
 
     ############## 1. Get the basic metadata for estimating the proxy quality metric
     cmd = [
@@ -70,6 +70,7 @@ if __name__ == "__main__":
         "--debug=underflow_overflow",
         "--estimate_quant_error=True",
         "--collect_optimizer_stats=True",
+        "--report_to=none",
     ]
 
     print("Running command for basic metadata...")
@@ -127,6 +128,7 @@ if __name__ == "__main__":
             f"--add_noise={add_noise}",
             f"--add_noise_bwd_layer_name={last_layer_name}",
             "--save_grad=True",
+            "--report_to=none",
         ]
         print(f"Running command for add_noise={add_noise}...")
         try:
@@ -180,6 +182,7 @@ if __name__ == "__main__":
             f"--add_noise={add_noise}",
             f"--add_noise_fwd_layer_name={last_layer_name}",
             "--save_grad=True",
+            "--report_to=none",
         ]
         print(f"Running command for add_noise={add_noise}...")
         try:

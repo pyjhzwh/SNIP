@@ -355,6 +355,7 @@ class MyTrainer(Trainer):
         fpx: bool = False,
         enable_additional_bf16_fwd: bool = False,
         additional_bf16_fwd_every_n_steps: int = 1,
+        estimate_quant_error: bool = False,
     ):
 
         super().__init__(
@@ -374,6 +375,7 @@ class MyTrainer(Trainer):
         self.fpx = fpx
         self.enable_additional_bf16_fwd = enable_additional_bf16_fwd
         self.additional_bf16_fwd_every_n_steps = additional_bf16_fwd_every_n_steps
+        self.estimate_quant_error = estimate_quant_error
 
     def additional_bf16_fwd_step(
         self,
@@ -831,7 +833,8 @@ class MyTrainer(Trainer):
                     )
                     ## Log additional bf16 training loss
                     should_do_additional_bf16_fwd = (
-                        self.state.global_step % self.additional_bf16_fwd_every_n_steps == 0
+                        self.state.global_step % self.additional_bf16_fwd_every_n_steps
+                        == 0
                         # and fpx
                         and self.enable_additional_bf16_fwd
                     )
@@ -842,11 +845,16 @@ class MyTrainer(Trainer):
                         if (
                             args.logging_nan_inf_filter
                             and not is_torch_xla_available()
-                            and (torch.isnan(bf16_tr_loss_step) or torch.isinf(bf16_tr_loss_step))
+                            and (
+                                torch.isnan(bf16_tr_loss_step)
+                                or torch.isinf(bf16_tr_loss_step)
+                            )
                         ):
                             # if loss is nan or inf simply add the average of previous logged losses
                             bf16_tr_loss = bf16_tr_loss + bf16_tr_loss / (
-                                1 + self.state.global_step - self._globalstep_last_logged
+                                1
+                                + self.state.global_step
+                                - self._globalstep_last_logged
                             )
                         else:
                             if bf16_tr_loss.device != bf16_tr_loss_step.device:
@@ -953,6 +961,7 @@ class MyTrainer(Trainer):
                             ignore_keys_for_eval,
                             should_do_additional_bf16_fwd,
                             bf16_tr_loss,
+                            self.estimate_quant_error,
                         )
                     else:
                         self.control = self.callback_handler.on_substep_end(
@@ -1074,3 +1083,77 @@ class MyTrainer(Trainer):
             self._deactivate_neftune(self.model)
 
         return TrainOutput(self.state.global_step, train_loss, metrics)
+
+    def _maybe_log_save_evaluate(
+        self,
+        tr_loss,
+        grad_norm,
+        model,
+        trial,
+        epoch,
+        ignore_keys_for_eval,
+        should_do_additional_bf16_fwd=False,
+        bf16_tr_loss=None,
+        log_loss_per_rank=False,
+    ):
+        if (
+            self.control.should_log
+            and self.state.global_step > self._globalstep_last_logged
+        ):
+            if is_torch_xla_available():
+                xm.mark_step()
+
+            logs: Dict[str, float] = {}
+
+            # all_gather + mean() to get average loss over all processes
+            tr_loss_scalar = self._nested_gather(tr_loss).mean().item()
+            if should_do_additional_bf16_fwd:
+                bf16_tr_loss_scalar = self._nested_gather(bf16_tr_loss).mean().item()
+
+            if log_loss_per_rank:
+                # Gather losses from all ranks
+                gathered_tr_loss = self._nested_gather(
+                    tr_loss
+                ).tolist()  # List of losses from all ranks
+                # Log loss per rank
+                for rank, loss in enumerate(gathered_tr_loss):
+                    logs[f"loss_r{rank}"] = round(
+                        loss / (self.state.global_step - self._globalstep_last_logged),
+                        4,
+                    )
+
+            # reset tr_loss to zero
+            tr_loss -= tr_loss
+            if should_do_additional_bf16_fwd:
+                bf16_tr_loss -= bf16_tr_loss
+
+            logs["loss"] = round(
+                tr_loss_scalar
+                / (self.state.global_step - self._globalstep_last_logged),
+                4,
+            )
+            if grad_norm is not None:
+                logs["grad_norm"] = (
+                    grad_norm.detach().item()
+                    if isinstance(grad_norm, torch.Tensor)
+                    else grad_norm
+                )
+            logs["learning_rate"] = self._get_learning_rate()
+            if should_do_additional_bf16_fwd:
+                logs["bf16_loss"] = round(bf16_tr_loss_scalar, 4)
+
+            self._total_loss_scalar += tr_loss_scalar
+            self._globalstep_last_logged = self.state.global_step
+            self.store_flos()
+
+            self.log(logs)
+
+        metrics = None
+        if self.control.should_evaluate:
+            metrics = self._evaluate(trial, ignore_keys_for_eval)
+
+        if self.control.should_save:
+            self._save_checkpoint(model, trial, metrics=metrics)
+            self.control = self.callback_handler.on_save(
+                self.args, self.state, self.control
+            )
