@@ -20,10 +20,6 @@ if [[ -z "$config_file" ]]; then
     exit 1
 fi
 
-# Set environment variables
-export CUDA_VISIBLE_DEVICES=2
-export CUBLAS_WORKSPACE_CONFIG=:4096:8  # for deterministic runs
-
 # Load configuration from JSON
 meta_parent_dir_path=$(jq -r '.meta_parent_dir_path' "$config_file")
 num_ranks=$(jq '.num_ranks' "$config_file")
@@ -36,12 +32,24 @@ resume_from_checkpoint=$(jq -r '.resume_from_checkpoint' "$config_file")
 dataset_name=$(jq -r '.dataset_name' "$config_file")
 cache_dir=$(jq -r '.cache_dir' "$config_file")
 grouped_dataset_name=$(jq -r '.grouped_dataset_name' "$config_file")
-max_steps=$(jq '.max_steps' "$config_file")
+train_max_step=$(jq '.train_max_step' "$config_file")
 num_random=$(jq '.num_random' "$config_file")
 wandb_project=$(jq -r '.wandb_project' "$config_file")
+per_device_train_batch_size=$(jq '.per_device_train_batch_size' "$config_file")
+per_device_eval_batch_size=$(jq '.per_device_eval_batch_size' "$config_file")
+lr_scheduler_type=$(jq -r '.lr_scheduler_type' "$config_file")
+learning_rate=$(jq '.learning_rate' "$config_file")
+global_batch_size=$(jq '.global_batch_size' "$config_file")
+gradient_accumulation_steps=$((global_batch_size / (per_device_train_batch_size * num_ranks)))
+additional_bf16_fwd_every_n_steps=$(jq '.additional_bf16_fwd_every_n_steps' "$config_file")
 
-# Set additional environment variables
+
+# Set environment variables
+export CUDA_VISIBLE_DEVICES=$(seq -s, 0 $((num_ranks - 1)))
+export CUBLAS_WORKSPACE_CONFIG=:4096:8  # for deterministic runs
 export WANDB_PROJECT="$wandb_project"
+# export WANDB_RUN_ID=apiqytr9
+# export WANDB_RESUME="allow"
 
 # Check if efficiency_saving is provided
 if [[ -z "$efficiency_saving" ]]; then
@@ -63,24 +71,27 @@ if [[ -z "$efficiency_saving" ]]; then
         "--do_train"
         "--do_eval"
         "--dataloader_num_workers=8"
-        "--per_device_train_batch_size=4"
-        "--per_device_eval_batch_size=4"
+        "--per_device_train_batch_size=${per_device_train_batch_size}"
+        "--per_device_eval_batch_size=${per_device_eval_batch_size}"
         "--bf16"
         "--bf16_full_eval"
-        "--lr_scheduler_type=constant"
-        "--learning_rate=0"
+        "--lr_scheduler_type=${lr_scheduler_type}"
+        "--learning_rate=${learning_rate}"
+        "--gradient_accumulation_steps=${gradient_accumulation_steps}"
         "--weight_decay=1e-1"
         "--adam_beta1=0.9"
         "--adam_beta2=0.95"
         "--max_grad_norm=1.0"
         "--trust_remote_code=True"
-        "--max_steps=${max_steps}"
+        "--max_steps=${train_max_step}"
         "--logging_steps=1"
         "--max_eval_samples=1000"
         "--save_steps=1000"
         "--debug=underflow_overflow"
         "--run_name=${run_name}"
         "--report_to=wandb"
+        "--enable_additional_bf16_fwd=True"
+        "--additional_bf16_fwd_every_n_steps=${additional_bf16_fwd_every_n_steps}"
     )
 
     # Run the command
@@ -88,7 +99,7 @@ if [[ -z "$efficiency_saving" ]]; then
     "${cmd[@]}"
 
 else
-    Run fpx experiments for the given efficiency_saving
+    # Run fpx experiments for the given efficiency_saving
     exp_names=("best" "best_quant_err")
     for i in $(seq 0 $((num_random - 1))); do
         exp_names+=("random_${i}")
@@ -112,18 +123,19 @@ else
             "--do_train"
             "--do_eval"
             "--dataloader_num_workers=8"
-            "--per_device_train_batch_size=4"
-            "--per_device_eval_batch_size=4"
+            "--per_device_train_batch_size=${per_device_train_batch_size}"
+            "--per_device_eval_batch_size=${per_device_eval_batch_size}"
             "--bf16"
             "--bf16_full_eval"
-            "--lr_scheduler_type=constant"
-            "--learning_rate=0"
+            "--lr_scheduler_type=${lr_scheduler_type}"
+            "--learning_rate=${learning_rate}"
+            "--gradient_accumulation_steps=${gradient_accumulation_steps}"
             "--weight_decay=1e-1"
             "--adam_beta1=0.9"
             "--adam_beta2=0.95"
             "--max_grad_norm=1.0"
             "--trust_remote_code=True"
-            "--max_steps=${max_steps}"
+            "--max_steps=${train_max_step}"
             "--logging_steps=1"
             "--max_eval_samples=1000"
             "--save_steps=1000"
@@ -132,6 +144,8 @@ else
             "--report_to=wandb"
             "--fpx=True"
             "--fpx_config_file=${meta_parent_dir_path}/fpx_configs/efficiency_saving/${efficiency_saving}/${name}.pt"
+            "--enable_additional_bf16_fwd=True"
+            "--additional_bf16_fwd_every_n_steps=${additional_bf16_fwd_every_n_steps}"
         )
 
         # Run the command

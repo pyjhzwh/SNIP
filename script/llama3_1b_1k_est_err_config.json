@@ -14,13 +14,19 @@
         "mlp.up_proj",
         "mlp.down_proj"
     ],
-    "num_ranks": 1,
-    "add_noise_num": 3,
+    "global_batch_size": 16,
+    "num_ranks": 4,
+    "add_noise_num": 1,
     "max_grad_norm": 1.0,
-    "step": 1001,
-    "save_grad_dir": "/data6/panyj/llm_output/stats/gradient",
-    "meta_parent_dir_path": "/data6/panyj/llm_output/llama3_1b_1k_est_err",
-    "wandb_project": "llama3_1b_1k",
+    "per_device_train_batch_size": 4,
+    "per_device_eval_batch_size": 8,
+    "lr_scheduler_type": "constant",
+    "learning_rate": 1e-6,
+    "save_grad_dir": "/data6/panyj/llm_output/stats/llama3_1b/gradient",
+    "meta_parent_dir_path": "/data6/panyj/llm_output/llama3_1b/llama3_1b_1k_est_err",
+    "wandb_project": "llama3_1b_1k_4gpus",
     "num_random": 5,
-    "max_steps": 1500
+    "train_max_step": 1000,
+    "collect_stats_max_steps": 1500,
+    "additional_bf16_fwd_every_n_steps": 10
 }
