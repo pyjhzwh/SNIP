@@ -144,9 +144,11 @@ def process_grad_norm_clip_coef(
             log_history = training_log["log_history"]
             for log in log_history:
                 if log["step"] == step:
-                    total_grad_norm = log["grad_norm"]
-                    clip_coef = max_grad_norm / (total_grad_norm + 1e-6)
-                    break
+                    if "grad_norm" in log.keys():
+                        total_grad_norm = log["grad_norm"]
+                        if total_grad_norm > max_grad_norm:
+                            clip_coef = max_grad_norm / (total_grad_norm + 1e-6)
+                            break
     return clip_coef
 
 
@@ -173,23 +175,26 @@ def process_layer(
             x_fpx_configs, w_fpx_configs, ygrad_fpx_configs = meta_list[0][key][
                 "fpx_configs"
             ]
-            for x_fpx_config, w_fpx_config, _ in itertools.product(
+            for x_fpx_config, w_fpx_config, ygrad_fpx_config in itertools.product(
                 x_fpx_configs, w_fpx_configs, ygrad_fpx_configs
             ):
-                xw_fpx_config = (x_fpx_config, w_fpx_config)
+                xwygrad_fpx_config = (x_fpx_config, w_fpx_config, ygrad_fpx_config)
                 # find the index of xw_fpx_config in overall_fwd_loss_err_meta[key]["fpx_configs"]
-                if xw_fpx_config not in overall_fwd_loss_err_meta[key]["fpx_configs"]:
-                    xw_loss_err = torch.tensor(
+                if (
+                    xwygrad_fpx_config
+                    not in overall_fwd_loss_err_meta[key]["fpx_configs"]
+                ):
+                    loss_err = torch.tensor(
                         0.0
                     )  # we don't care about the loss error of this config, because it will be cleaned later
                 else:
-                    xw_fpx_config_idx = overall_fwd_loss_err_meta[key][
+                    xwygrad_fpx_config_idx = overall_fwd_loss_err_meta[key][
                         "fpx_configs"
-                    ].index(xw_fpx_config)
-                    xw_loss_err = overall_fwd_loss_err_meta[key]["fwd_loss_err"][
-                        xw_fpx_config_idx
+                    ].index(xwygrad_fpx_config)
+                    loss_err = overall_fwd_loss_err_meta[key]["fwd_loss_err"][
+                        xwygrad_fpx_config_idx
                     ]
-                cur_layer_loss_err.append(xw_loss_err)
+                cur_layer_loss_err.append(loss_err)
             cur_layer_loss_err = torch.stack(cur_layer_loss_err, dim=0)
             cur_layer_loss_err = cur_layer_loss_err.reshape(
                 len(x_fpx_configs), len(w_fpx_configs), len(ygrad_fpx_configs)
@@ -439,6 +444,12 @@ def process_layer(
                             )
                             total_w_error = total_w_error + ff_w_error
 
+            assert not torch.isnan(
+                total_wgrad_error
+            ).any(), "total_wgrad_error contains NaN values!"
+            assert not torch.isnan(
+                total_w_error
+            ).any(), "total_w_error contains NaN values!"
             x_fpx_configs, w_fpx_configs, ygrad_fpx_configs = meta_list[r][key][
                 "fpx_configs"
             ]
@@ -512,6 +523,7 @@ def process_bwd_err(
         return total_w_error_dict, baseline_loss
     os.makedirs(meta_dir_path, exist_ok=True)
 
+    print("Processing process_noise_diff_dict")
     # get the difference of gradients when adding noise
     noise_diff_dict = process_noise_diff_dict(
         noise_diff_dict_path,
@@ -522,6 +534,7 @@ def process_bwd_err(
         add_noise_num,
     )
 
+    print("Processing process_loss2ygrad_frac")
     loss2ygrad_frac, baseline_loss = process_loss2ygrad_frac(
         save_grad_dir_fwd,
         num_layers,
@@ -540,6 +553,7 @@ def process_bwd_err(
         cur_meta = torch.load(file_path, weights_only=False, map_location="cpu")
         meta_list.append(cur_meta)
 
+    print("Processing layers")
     (total_wgrad_error_dict, total_w_error_dict, total_cartesian_product_list) = (
         process_layer(
             layer_types,

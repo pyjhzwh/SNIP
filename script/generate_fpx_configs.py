@@ -151,7 +151,7 @@ if __name__ == "__main__":
     num_ranks = config["num_ranks"]
     add_noise_num = config["add_noise_num"]
     max_grad_norm = config["max_grad_norm"]
-    step = config["step"]
+    step = config["collect_stats_max_steps"]
     save_grad_dir = config["save_grad_dir"]
     meta_parent_dir_path = config["meta_parent_dir_path"]
 

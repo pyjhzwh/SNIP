@@ -214,19 +214,19 @@ class _FPXLinear(torch.autograd.Function):
             torch.save(grad_output, grad_output_file_path)
             print(f"### Save {ctx.name} xgrad, wgrad and ygrad")
 
-            if (
-                ctx.name == ctx.add_noise_bwd_layer_name
-                or ctx.name == ctx.add_noise_fwd_layer_name
-            ):
-                w_file_path = (
-                    f"{save_grad_dir}/{ctx.add_noise}/{ctx.name}.w.r_{rank}.pt"
-                )
-                torch.save(weight, w_file_path)
-                x_file_path = (
-                    f"{save_grad_dir}/{ctx.add_noise}/{ctx.name}.x.r_{rank}.pt"
-                )
-                torch.save(inp, x_file_path)
-                print(f"### Save {ctx.name} input and weight")
+            # if (
+            #     ctx.name == ctx.add_noise_bwd_layer_name
+            #     or ctx.name == ctx.add_noise_fwd_layer_name
+            # ):
+            #     w_file_path = (
+            #         f"{save_grad_dir}/{ctx.add_noise}/{ctx.name}.w.r_{rank}.pt"
+            #     )
+            #     torch.save(weight, w_file_path)
+            #     x_file_path = (
+            #         f"{save_grad_dir}/{ctx.add_noise}/{ctx.name}.x.r_{rank}.pt"
+            #     )
+            #     torch.save(inp, x_file_path)
+            #     print(f"### Save {ctx.name} input and weight")
 
         if ctx.estimate_quant_error:
             # rowwise estimation for xgrad and wgrad

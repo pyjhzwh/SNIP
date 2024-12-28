@@ -116,8 +116,11 @@ class AdamWCollectStats(AdamW):
                     dwdgrad = (1 - beta1) / (exp_avg_sq.sqrt() + group["eps"]) - (
                         1 - beta2
                     ) * exp_avg * grad / (
-                        exp_avg_sq.sqrt() * (exp_avg_sq.sqrt() + group["eps"]).pow(2)
-                    )
+                        (exp_avg_sq.sqrt() + group["eps"]).pow(3)
+                    )  # avoid division by zero
+                    assert not torch.isnan(
+                        dwdgrad
+                    ).any(), "dwdgrad contains NaN values!"
                     # # get rid of outliers ..., like the largest 3 of the values
                     # get stats
                     mean = dwdgrad.mean()
@@ -144,6 +147,9 @@ class AdamWCollectStats(AdamW):
                         * math.sqrt(bias_correction2)
                         / bias_correction1
                     )
+                    assert not torch.isnan(
+                        err_frac
+                    ).any(), "err_frac contains NaN values!"
                     total_err_frac.append(err_frac)
                 self.loss_error_meta["wgrad2weight_err_frac"].append(total_err_frac)
 
