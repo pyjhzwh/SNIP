@@ -832,11 +832,13 @@ class MyTrainer(Trainer):
                         else contextlib.nullcontext
                     )
                     ## Log additional bf16 training loss
-                    should_do_additional_bf16_fwd = (
+                    should_log_additional_bf16_loss = (
                         self.state.global_step % self.additional_bf16_fwd_every_n_steps
                         == 0
-                        # and fpx
                         and self.enable_additional_bf16_fwd
+                    )
+                    should_do_additional_bf16_fwd = (
+                        should_log_additional_bf16_loss and self.fpx
                     )
                     if should_do_additional_bf16_fwd:
                         bf16_tr_loss_step = self.additional_bf16_fwd_step(
@@ -959,9 +961,10 @@ class MyTrainer(Trainer):
                             trial,
                             epoch,
                             ignore_keys_for_eval,
-                            should_do_additional_bf16_fwd,
-                            bf16_tr_loss,
-                            self.estimate_quant_error,
+                            should_log_additional_bf16_loss=should_log_additional_bf16_loss,
+                            should_do_additional_bf16_fwd=should_do_additional_bf16_fwd,
+                            bf16_tr_loss=bf16_tr_loss,
+                            log_loss_per_rank=self.estimate_quant_error,
                         )
                     else:
                         self.control = self.callback_handler.on_substep_end(
@@ -1092,6 +1095,7 @@ class MyTrainer(Trainer):
         trial,
         epoch,
         ignore_keys_for_eval,
+        should_log_additional_bf16_loss=False,
         should_do_additional_bf16_fwd=False,
         bf16_tr_loss=None,
         log_loss_per_rank=False,
@@ -1109,6 +1113,8 @@ class MyTrainer(Trainer):
             tr_loss_scalar = self._nested_gather(tr_loss).mean().item()
             if should_do_additional_bf16_fwd:
                 bf16_tr_loss_scalar = self._nested_gather(bf16_tr_loss).mean().item()
+            elif should_log_additional_bf16_loss:
+                bf16_tr_loss_scalar = tr_loss_scalar  # just use the same loss
 
             if log_loss_per_rank:
                 # Gather losses from all ranks
@@ -1139,7 +1145,7 @@ class MyTrainer(Trainer):
                     else grad_norm
                 )
             logs["learning_rate"] = self._get_learning_rate()
-            if should_do_additional_bf16_fwd:
+            if should_log_additional_bf16_loss:
                 logs["bf16_loss"] = round(bf16_tr_loss_scalar, 4)
 
             self._total_loss_scalar += tr_loss_scalar
