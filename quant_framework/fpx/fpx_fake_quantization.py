@@ -1,14 +1,17 @@
 # Description: This file implements the fake quantization between (FP8, FP4) and (FP32, BF16)
 import torch
 from typing import Union
+import triton
+import triton.language as tl
+from triton.language.extra import libdevice
 
 FPX_TYPE = {
     "fp8_e4m3": [4, 3],
     "fp8_e5m2": [5, 2],
+    "fp8_e3m4": [3, 4],
+    # "fp8_e2m5": [2, 5],
     "fp9_e5m3": [5, 3],
     "fp9_e4m4": [4, 4],
-    "fp8_e3m4": [3, 4],
-    "fp8_e2m5": [2, 5],
     "fp4_e2m1": [2, 1],
     # "fp4_e1m2": [1, 2],  #e1m2 known to have issues
 }
@@ -305,6 +308,185 @@ def fpx_to_fp32_fake_quant(
     result = result.view(torch.float32)
 
     return result
+
+
+@triton.autotune(
+    configs=[
+        triton.Config({"BLOCK_SIZE": 128}),
+        triton.Config({"BLOCK_SIZE": 256}),
+        triton.Config({"BLOCK_SIZE": 512}),
+        triton.Config({"BLOCK_SIZE": 1024}),
+    ],
+    key=["N"],
+)
+@triton.jit
+def fp32_to_fpx_fake_quant_triton_kernel(
+    x_ptr,
+    out_ptr,
+    ebits,
+    mbits,
+    exp_bias,
+    naninf_int,
+    max_normal,
+    max_normal_int,
+    min_normal,
+    subnormal_uint,
+    subnormal_float,
+    round_offset,
+    seed,
+    N,
+    sr_rounding,
+    EBITS_FP32: tl.constexpr,
+    MBITS_FP32: tl.constexpr,
+    EXP_BIAS_FP32: tl.constexpr,
+    out_type: tl.constexpr,
+    BLOCK_SIZE: tl.constexpr,
+) -> tl.tensor:
+    pid = tl.program_id(0)
+    block_start = pid * BLOCK_SIZE
+    offsets = block_start + tl.arange(0, BLOCK_SIZE)
+
+    # load x
+    x = tl.load(x_ptr + offsets, mask=offsets < N, other=0.0)
+
+    # bit manipulation to extract sign and process mantissa
+    x_uint32 = libdevice.float_as_uint(x)
+    sign_mask = x_uint32 & 0x80000000
+    x = libdevice.uint_as_float(x_uint32 ^ sign_mask)  # remove sign
+
+    # Masks for ranges
+    naninf_mask = (x == float("nan")) & (x == float("inf"))
+    saturate_mask = (x >= max_normal) & (~naninf_mask)
+    subnormal_mask = (x < min_normal) & (~naninf_mask)
+    normal_mask = ~(saturate_mask | subnormal_mask)
+
+    # stochastic rounding
+    shifting_tensor = tl.zeros_like(x)
+    shifting_tensor = tl.where(subnormal_mask, min_normal, shifting_tensor)
+
+    # shift the subnormal values to normal range
+    x_sr = x + shifting_tensor
+    x_sr = libdevice.float_as_uint(x_sr)
+    # generate a 32-bit random integer
+    rand_values = tl.randint(seed, offsets).to(tl.uint32)
+    # zero out the leading (1 + 8 + mbits) bits
+    rand_mask = (0x1 << (MBITS_FP32 - mbits)) - 1
+    # add the random bits
+    x_sr = x_sr + (rand_values & rand_mask)
+    # take the leading (1 + 8 + mbits) bits
+    x_sr = x_sr & (~rand_mask)
+    x_sr = libdevice.uint_as_float(x_sr)
+    # shift the subnormal values back
+    x_sr = x_sr - shifting_tensor
+
+    # use where to control the if logic of stochastic rounding
+    x = tl.where(sr_rounding, x_sr, x)
+
+    # handle subnormals, shift the mantissa and rounds
+    x_subnormal = libdevice.float_as_uint(x + subnormal_float)
+    x_subnormal = (x_subnormal - subnormal_uint).to(out_type)
+
+    # handle normal values
+    x_normal = libdevice.float_as_uint(x)
+    mant_odd = (x_normal >> (MBITS_FP32 - mbits)) & 0x1
+    val_to_add = (EXP_BIAS_FP32 - exp_bias) << MBITS_FP32
+    # round-to-nearest even
+    x_normal += mant_odd + round_offset
+    x_normal -= val_to_add
+    # truncate the extra mantissa bits
+    x_normal = x_normal >> (MBITS_FP32 - mbits)
+    x_normal = x_normal.to(out_type)
+
+    # combine the results
+    x = tl.where(subnormal_mask, x_subnormal, naninf_int)
+    x = tl.where(saturate_mask, max_normal_int, x)
+    x = tl.where(normal_mask, x_normal, x)
+
+    # add sign back
+    sign_lp = sign_mask >> (EBITS_FP32 + MBITS_FP32 - ebits - mbits)
+    sign_lp = sign_lp.to(out_type)
+    x = x | sign_lp
+
+    # store the result
+    tl.store(out_ptr + offsets, x, mask=offsets < N)
+
+
+def fp32_to_fpx_fake_quant_triton(
+    x: torch.Tensor,
+    ebits: int,
+    mbits: int,
+    sr_rounding: bool = False,  # stochastic rounding
+) -> torch.Tensor:
+    assert x.dtype == torch.float32, "Input must be float32"
+
+    if ebits == 5 and mbits == 2:
+        return fp32_to_fp8_e5m2_fake_quant(x)
+    assert x.dtype == torch.float32, "Input must be float32"
+    if 1 + ebits + mbits <= 8:
+        out_torch_type = torch.uint8
+        out_triton_type = tl.uint8
+    else:
+        assert 1 + ebits + mbits <= 16, "ebits + mbits + signbit must be <= 16"
+        out_torch_type = torch.int16
+        out_triton_type = tl.uint16
+
+    # calculate constants
+    exp_bias = _n_ones(ebits - 1)
+    # all E bits and M bits are 1, sign bit is 0, e.g. S.1111.111
+    naninf_int = _n_ones(ebits + mbits)
+    # all E bits and M bits are 1 except the last mantissa bit, e.g. S.1111.110
+    max_normal = (2 - 2 ** (-mbits + 1)) * 2 ** (exp_bias + 1)
+    max_normal_int = naninf_int - 0x1
+    # all E bits and M bits are 0 except the last exponent bit, e.g. S.0001.000
+    min_normal = 2 ** (-exp_bias + 1)
+    # round offset to add to mantissa, -1 because we round-to-nearest even
+    round_offset_int32 = _n_ones(MBITS_FP32 - mbits - 1)
+
+    # to conversion to denormal as well as rounding up to normal
+    # equivelent to mantissa bit shift to right
+    subnormal_exp = (
+        # exp bias difference
+        (EXP_BIAS_FP32 - exp_bias)
+        # mantissa bits difference, we only use the least significant x bits
+        + (MBITS_FP32 - mbits)
+        # 1 bit for hidden mantissa bit for normal values
+        + 1
+    )
+    subnormal_uint = subnormal_exp << MBITS_FP32
+    subnormal_float = torch.tensor(
+        subnormal_uint, dtype=torch.uint32, device=x.device
+    ).view(torch.float32)
+    subnormal_float = subnormal_float.item()
+
+    out = torch.empty_like(x, dtype=out_torch_type)
+
+    seed = torch.randint(0, 2**32 - 1, (1,), device=x.device)
+
+    # lancuh the triton kernel
+    grid = lambda meta: (triton.cdiv(x.numel(), meta["BLOCK_SIZE"]),)
+    fp32_to_fpx_fake_quant_triton_kernel[grid](
+        x,
+        out,
+        ebits,
+        mbits,
+        exp_bias,
+        naninf_int,
+        max_normal,
+        max_normal_int,
+        min_normal,
+        subnormal_uint,
+        subnormal_float,
+        round_offset_int32,
+        seed,
+        x.numel(),
+        sr_rounding,
+        EBITS_FP32=EBITS_FP32,
+        MBITS_FP32=MBITS_FP32,
+        EXP_BIAS_FP32=EXP_BIAS_FP32,
+        out_type=out_triton_type,
+    )
+
+    return out
 
 
 def bf16_to_fpx_fake_quant(
