@@ -33,6 +33,7 @@ def cast_to_fpx_repre_dynamic_scale(
     fpx_scheme: str,
     rowwise_quant: bool = False,
     sr_rounding: bool = False,
+    use_triton: bool = True,
 ) -> torch.Tensor:
     x_in_dtype = x.dtype
     if fpx_scheme == "bf16":
@@ -52,20 +53,28 @@ def cast_to_fpx_repre_dynamic_scale(
     # cast to fpx, then cast back to original dtype
     x = x * scale
     ebits, mbits = FPX_TYPE[fpx_scheme]
-    if x.dtype == torch.float32:
-        x_fpx = fp32_to_fpx_fake_quant(x, ebits, mbits, sr_rounding)
-        x_fpx_fp32 = fpx_to_fp32_fake_quant(x_fpx, ebits, mbits)
+    if use_triton:
+        x = x.to(torch.float32)
+        x_fpx = fp32_to_fpx_fake_quant_triton(x, ebits, mbits, sr_rounding)
+        x_fpx_fp32 = fpx_to_fp32_fake_quant_triton(x_fpx, ebits, mbits)
         x_fpx_fp32 = x_fpx_fp32 * scale_inv
         x_fpx_repre = x_fpx_fp32.to(x_in_dtype)
         del x_fpx, x_fpx_fp32
-    elif x.dtype == torch.bfloat16:
-        x_fpx = bf16_to_fpx_fake_quant(x, ebits, mbits, sr_rounding)
-        x_fpx_bf16 = fpx_to_bf16_fake_quant(x_fpx, ebits, mbits)
-        x_fpx_bf16 = x_fpx_bf16 * scale_inv
-        x_fpx_repre = x_fpx_bf16.to(x_in_dtype)
-        del x_fpx, x_fpx_bf16
     else:
-        raise ValueError(f"Unsupported dtype {x.dtype}")
+        if x.dtype == torch.float32:
+            x_fpx = fp32_to_fpx_fake_quant(x, ebits, mbits, sr_rounding)
+            x_fpx_fp32 = fpx_to_fp32_fake_quant(x_fpx, ebits, mbits)
+            x_fpx_fp32 = x_fpx_fp32 * scale_inv
+            x_fpx_repre = x_fpx_fp32.to(x_in_dtype)
+            del x_fpx, x_fpx_fp32
+        elif x.dtype == torch.bfloat16:
+            x_fpx = bf16_to_fpx_fake_quant(x, ebits, mbits, sr_rounding)
+            x_fpx_bf16 = fpx_to_bf16_fake_quant(x_fpx, ebits, mbits)
+            x_fpx_bf16 = x_fpx_bf16 * scale_inv
+            x_fpx_repre = x_fpx_bf16.to(x_in_dtype)
+            del x_fpx, x_fpx_bf16
+        else:
+            raise ValueError(f"Unsupported dtype {x.dtype}")
 
     return x_fpx_repre
 
@@ -484,6 +493,130 @@ def fp32_to_fpx_fake_quant_triton(
         MBITS_FP32=MBITS_FP32,
         EXP_BIAS_FP32=EXP_BIAS_FP32,
         out_type=out_triton_type,
+    )
+
+    return out
+
+
+@triton.autotune(
+    configs=[
+        triton.Config({"BLOCK_SIZE": 128}),
+        triton.Config({"BLOCK_SIZE": 256}),
+        triton.Config({"BLOCK_SIZE": 512}),
+        triton.Config({"BLOCK_SIZE": 1024}),
+    ],
+    key=["N"],
+)
+@triton.jit
+def fpx_to_fp32_triton_kernel(
+    x_ptr,
+    out_ptr,
+    ebits,
+    mbits,
+    exp_bias,
+    naninf_int,
+    min_normal,
+    mantissa_mask,
+    sign_mask,
+    N,
+    EBITS_FP32: tl.constexpr,
+    MBITS_FP32: tl.constexpr,
+    EXP_BIAS_FP32: tl.constexpr,
+    BLOCK_SIZE: tl.constexpr,
+):
+    # Get program ID and start index for this block
+    pid = tl.program_id(axis=0)
+    block_start = pid * BLOCK_SIZE
+    offsets = block_start + tl.arange(0, BLOCK_SIZE)
+
+    # Load input tensor
+    x = tl.load(x_ptr + offsets, mask=offsets < N, other=0).to(tl.uint32)
+
+    # Extract sign bit
+    sign_lp = x & sign_mask
+    x = x ^ sign_lp  # Remove sign bit
+
+    # Masks
+    zero_mask = x == 0
+    naninf_mask = x == naninf_int
+    subnormal_mask = x < (1 << mbits)
+
+    # Subnormal values
+    x_subnormal = x
+    x_subnormal = x_subnormal | (0x1 << mbits)
+    x = tl.where(subnormal_mask, x_subnormal, x)
+
+    # Normal values
+    # 1. adjust exponent bits, and shift to 1:9
+    exp_bits_lp = (x >> mbits).to(tl.uint32)
+    exp_bits_fp32 = exp_bits_lp - exp_bias + EXP_BIAS_FP32
+    exp_bits_fp32 = exp_bits_fp32 << MBITS_FP32
+
+    # 2. shift mantissa bits to 10:32
+    mantissa_lp_int32 = (x & mantissa_mask).to(tl.uint32)
+    mantissa_bits_fp32 = mantissa_lp_int32 << (MBITS_FP32 - mbits)
+
+    # 3.pack exp and mantissa
+    result = exp_bits_fp32 | mantissa_bits_fp32
+    result = libdevice.uint_as_float(result)
+
+    # adjust subnormal values back
+    result = tl.where(subnormal_mask, result - min_normal, result)
+    result = tl.where(naninf_mask, float("inf"), result)
+
+    # Add sign back
+    sign_fp32 = sign_lp.to(tl.uint32)
+    sign_fp32 = sign_fp32 << (EBITS_FP32 + MBITS_FP32 - ebits - mbits)
+
+    result = libdevice.float_as_uint(result)
+    result = result | sign_fp32
+    result = libdevice.uint_as_float(result)
+
+    # Store the result
+    tl.store(out_ptr + offsets, result, mask=offsets < N)
+
+
+def fpx_to_fp32_fake_quant_triton(
+    x: torch.Tensor,
+    ebits: int,
+    mbits: int,
+) -> torch.Tensor:
+    """
+    Casts a tensor from FPx to Fp32 using fake quantization.
+    Should scale back x outside this function.
+    """
+    if ebits == 5 and mbits == 2:
+        return fp8_e5m2_to_fp32_fake_quant(x)
+    assert x.dtype in [
+        torch.uint8,
+        torch.int8,
+        torch.uint16,
+        torch.int16,
+    ], "Input must be uint8 or int16"
+    assert ebits + mbits <= 16, "ebits + mbits + signbit must be <= 16"
+
+    sign_mask = 0x1 << (ebits + mbits)
+    exp_bias = _n_ones(ebits - 1)
+    mantissa_mask = _n_ones(mbits)
+    naninf_int = _n_ones(ebits + mbits)
+    min_normal = 2 ** (-exp_bias + 1)
+
+    out = torch.empty_like(x, dtype=torch.float32)
+    grid = lambda meta: (triton.cdiv(x.numel(), meta["BLOCK_SIZE"]),)
+    fpx_to_fp32_triton_kernel[grid](
+        x,
+        out,
+        ebits,
+        mbits,
+        exp_bias,
+        naninf_int,
+        min_normal,
+        mantissa_mask,
+        sign_mask,
+        x.numel(),
+        EBITS_FP32=EBITS_FP32,
+        MBITS_FP32=MBITS_FP32,
+        EXP_BIAS_FP32=EXP_BIAS_FP32,
     )
 
     return out
