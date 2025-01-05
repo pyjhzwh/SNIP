@@ -55,7 +55,7 @@ done
 
 ### Run the analysis to generate the quantization schemes
 ```bash
-python analysis/overall_process_fpx_configs.py --efficiency_saving <efficiency_saving> --num_random <num_random, default is 5> --random_seed <random_seed, default is 0>
+python script/generate_fpx_configs.py --efficiency_saving <efficiency_saving> --num_random <num_random, default is 5> --random_seed <random_seed, default is 0>
 ```
 
 - `efficiency_saving`: The fraction (floating point from 0 to 1) of the number of flops using fp4 instead of fp8.
@@ -85,3 +85,30 @@ A proxy quality metric allows us to estimate the impact of quantization on model
 
 ### Why do we care the backward weight divergence?
 Backward weight divergence is crucial because it directly impacts the stability and convergence of the training process. When quantization introduces significant errors in the backward pass, it can lead to incorrect weight updates, causing the model to diverge or converge to suboptimal solutions. By minimizing backward weight divergence, we ensure that the quantized model maintains training stability and achieves performance comparable to the non-quantized baseline. This is particularly important for large language models, where even small errors can accumulate over many layers and iterations, significantly affecting the final model quality.
+
+## Prepare Dataset
+### StarCoderData
+[Starcoderdata](https://huggingface.co/datasets/bigcode/starcoderdata)
+It contains 250B tokens, and size of the downloaded dataset files is 311 GB. We only sample 1% of dataset, then tokenize and group with block_size=2048.
+```
+python script/prepare_dataset/prepare_starcoder.py --source_path /data6/panyj/dataset/llm/starcoderdata_2.5B/ --target_path /data6/panyj/dataset/llm/starcoderdata_2.5B_grouped_2048 --tokenizer_path /data6/panyj/dataset/llm/models/tinyLlama/TinyLlama-1.1B-step-50K-105b/ --tokenize_and_group --block_size 2048
+```
+
+### SlimPajama
+[Slimpajama-627B](https://huggingface.co/datasets/cerebras/slimpajama-627b)
+It contains 628B tokens, and size of the downloaded dataset files is 895 GB. So we use another sampled dataset [SlimPajama-6B](https://huggingface.co/datasets/DKYoon/SlimPajama-6B) that is 1% of the original dataset, resulting in 6B tokens.
+```
+python script/prepare_dataset/prepare_slimparjama.py --source_path /data6/panyj/dataset/llm/SlimPajama-6B/data/ --target_path /data6/panyj/dataset/llm/SlimPajama-6B_grouped_2048 --tokenizer_path /data6/panyj/dataset/llm/models/tinyLlama/TinyLlama-1.1B-step-50K-105b/ --block_size 2048
+```
+
+### Combine StarCoderData and SlimPajama
+TinyLlama is trained on the mixed of SlimPajama and StarCoderData, we use the script to combine them to a single dataset
+```
+python script/prepare_dataset/merge_datasets.py --source_paths /data6/panyj/dataset/llm/SlimPajama-6B_grouped_2048 /data6/panyj/dataset/llm/starcoderdata_2.5B_grouped_2048 --target_path  /data6/panyj/dataset/llm/slim_star --split train
+cp /data6/panyj/dataset/llm/SlimPajama-6B_grouped_2048/validation/* /data6/panyj/dataset/llm/slim_star/validation/
+echo "{"splits": ["train", "validation"]}" > /data6/panyj/dataset/llm/slim_star/dataset_dict.json
+```
+
+
+## TODO
+- save_grad, only save ygrad (right now also save )

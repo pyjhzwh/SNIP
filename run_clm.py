@@ -35,6 +35,8 @@ import datasets
 import evaluate
 import torch
 from datasets import load_dataset, load_from_disk
+from torch.profiler import profile, record_function, ProfilerActivity
+
 
 import transformers
 from transformers import (
@@ -49,6 +51,7 @@ from transformers import (
     default_data_collator,
     is_torch_xla_available,
     set_seed,
+    TrainerCallback,
 )
 from transformers.testing_utils import CaptureLogger
 from transformers.trainer_utils import get_last_checkpoint
@@ -96,12 +99,6 @@ class ModelArguments:
         metadata={
             "help": "If training from scratch, pass a model type from the list: "
             + ", ".join(MODEL_TYPES)
-        },
-    )
-    resume_checkpoint: Optional[str] = field(
-        default=None,
-        metadata={
-            "help": "Path to a checkpoint to resume training from. It will copy the model and optimizer states to the output_dir."
         },
     )
     config_overrides: Optional[str] = field(
@@ -241,6 +238,10 @@ class ModelArguments:
         default=1,
         metadata={"help": "Enable additional bf16 forward pass every n steps"},
     )
+    enable_profile: bool = field(
+        default=False,
+        metadata={"help": "Enable profiling on runtime"},
+    )
 
     def __post_init__(self):
         if self.config_overrides is not None and (
@@ -371,6 +372,14 @@ class DataTrainingArguments:
                 ], "`validation_file` should be a csv, a json or a txt file."
 
 
+class ProfCallback(TrainerCallback):
+    def __init__(self, prof):
+        self.prof = prof
+
+    def on_step_end(self, args, state, control, **kwargs):
+        self.prof.step()
+
+
 def main():
     # See all possible arguments in src/transformers/training_args.py
     # or by passing the --help flag to this script.
@@ -428,11 +437,6 @@ def main():
 
     # Detecting last checkpoint.
     last_checkpoint = None
-
-    if model_args.resume_checkpoint is not None:
-        os.makedirs(training_args.output_dir, exist_ok=True)
-        # copy the resume_checkpoint directory to the output_dir
-        os.system(f"cp -r {model_args.resume_checkpoint} {training_args.output_dir}")
 
     if (
         os.path.isdir(training_args.output_dir)
@@ -650,10 +654,11 @@ def main():
         save_dir = training_args.output_dir
         os.makedirs(save_dir, exist_ok=True)
         file_name = os.path.basename(model_args.fpx_config_file)
-        torch.save(
-            model_args.fpx_config_file,
-            os.path.join(save_dir, file_name),
-        )
+        # torch.save(
+        #     model_args.fpx_config_file,
+        #     os.path.join(save_dir, file_name),
+        # )
+        shutil.copy(model_args.fpx_config_file, os.path.join(save_dir, file_name))
 
     # We resize the embeddings only when necessary to avoid index errors. If you are creating a model from scratch
     # on a small vocab and want a smaller embedding size, remove this test.
@@ -873,6 +878,7 @@ def main():
         fpx=model_args.fpx,
         enable_additional_bf16_fwd=model_args.enable_additional_bf16_fwd,
         additional_bf16_fwd_every_n_steps=model_args.additional_bf16_fwd_every_n_steps,
+        estimate_quant_error=model_args.estimate_quant_error,
     )
     trainer.add_callback(
         DumpEstErrorMetaCallback(
@@ -882,6 +888,11 @@ def main():
         )
     )
 
+    def trace_handler(p):
+        output = p.key_averages().table(sort_by="cuda_time_total", row_limit=10)
+        print(output)
+        p.export_chrome_trace("./logs/trace_" + str(training_args.run_name) + ".json")
+
     # Training
     if training_args.do_train:
         checkpoint = None
@@ -889,7 +900,24 @@ def main():
             checkpoint = training_args.resume_from_checkpoint
         elif last_checkpoint is not None:
             checkpoint = last_checkpoint
-        train_result = trainer.train(resume_from_checkpoint=checkpoint)
+        if model_args.enable_profile:
+            with torch.profiler.profile(
+                activities=[
+                    torch.profiler.ProfilerActivity.CPU,
+                    torch.profiler.ProfilerActivity.CUDA,
+                ],
+                schedule=torch.profiler.schedule(
+                    skip_first=3, wait=1, warmup=1, active=2, repeat=0
+                ),
+                on_trace_ready=trace_handler,
+                profile_memory=True,
+                with_stack=False,
+                record_shapes=True,
+            ) as prof:
+                trainer.add_callback(ProfCallback(prof=prof))
+                train_result = trainer.train(resume_from_checkpoint=checkpoint)
+        else:
+            train_result = trainer.train(resume_from_checkpoint=checkpoint)
         trainer.save_model()  # Saves the tokenizer too for easy upload
 
         metrics = train_result.metrics
@@ -911,7 +939,11 @@ def main():
 
     #     metrics = trainer.evaluate(test_dataset)
 
-    #     max_eval_samples = data_args.max_eval_samples if data_args.max_eval_samples is not None else len(eval_dataset)
+    #     max_eval_samples = (
+    #         data_args.max_eval_samples
+    #         if data_args.max_eval_samples is not None
+    #         else len(eval_dataset)
+    #     )
     #     metrics["eval_samples"] = min(max_eval_samples, len(eval_dataset))
     #     try:
     #         perplexity = math.exp(metrics["eval_loss"])
@@ -922,12 +954,17 @@ def main():
     #     trainer.log_metrics("eval", metrics)
     #     trainer.save_metrics("eval", metrics)
 
-    # kwargs = {"finetuned_from": model_args.model_name_or_path, "tasks": "text-generation"}
+    # kwargs = {
+    #     "finetuned_from": model_args.model_name_or_path,
+    #     "tasks": "text-generation",
+    # }
     # if data_args.dataset_name is not None:
     #     kwargs["dataset_tags"] = data_args.dataset_name
     #     if data_args.dataset_config_name is not None:
     #         kwargs["dataset_args"] = data_args.dataset_config_name
-    #         kwargs["dataset"] = f"{data_args.dataset_name} {data_args.dataset_config_name}"
+    #         kwargs["dataset"] = (
+    #             f"{data_args.dataset_name} {data_args.dataset_config_name}"
+    #         )
     #     else:
     #         kwargs["dataset"] = data_args.dataset_name
 
@@ -936,7 +973,11 @@ def main():
     # else:
     #     trainer.create_model_card(**kwargs)
 
-    if model_args.save_grad:
+    if torch.distributed.is_initialized():
+        # Synchronize all ranks to ensure `trainer.save_state()` is complete
+        torch.distributed.barrier()
+
+    if model_args.save_grad and torch.distributed.get_rank() == 0:
         # cpy the trainer_state.json to the SAVE_GRAD_DIR
         save_grad_dir = os.environ.get(
             "SAVE_GRAD_DIR", "/data3/panyj/llm_output/stats/gradient"

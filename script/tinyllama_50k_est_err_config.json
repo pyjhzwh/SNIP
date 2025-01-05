@@ -1,6 +1,6 @@
 {
-    "model_name_or_path": "/data6/panyj/dataset/llm/models/tinyLlama/TinyLlama-1.1B-step-50K-105b",
-    "resume_from_checkpoint": "/data6/panyj/dataset/llm/models/tinyLlama/TinyLlama-1.1B-step-50K-105b",
+    "model_name_or_path": "/data6/panyj/llm_output/tinyllama_50k/bf16/checkpoint-51000",
+    "resume_from_checkpoint": "/data6/panyj/llm_output/tinyllama_50k/bf16/checkpoint-51000",
     "dataset_name": "/data6/panyj/dataset/llm/slim_star",
     "cache_dir": "/data6/panyj/dataset/llm",
     "grouped_dataset_name": "/data6/panyj/dataset/llm/slim_star",
@@ -22,11 +22,11 @@
     "learning_rate": 4e-5,
     "add_noise_num": 1,
     "max_grad_norm": 1.0,
-    "save_grad_dir": "/data6/panyj/llm_output/stats/tinyllama_50k/gradient",
-    "meta_parent_dir_path": "/data6/panyj/llm_output/tinyllama_50k/est_err",
+    "save_grad_dir": "/data6/panyj/llm_output/stats/tinyllama_51k/gradient",
+    "meta_parent_dir_path": "/data6/panyj/llm_output/tinyllama_50k/51k_est_err",
     "wandb_project": "tinyllama_50k",
     "num_random": 3,
-    "collect_stats_max_steps": 50001,
-    "train_max_step": 55000,
+    "collect_stats_max_steps": 51001,
+    "train_max_step": 52000,
     "additional_bf16_fwd_every_n_steps": 10
 }

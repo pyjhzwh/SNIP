@@ -30,6 +30,7 @@ grouped_dataset_name=$(jq -r '.grouped_dataset_name' "$config_file")
 collect_stats_max_steps=$(jq '.collect_stats_max_steps' "$config_file")
 per_device_train_batch_size=$(jq '.per_device_train_batch_size' "$config_file")
 per_device_eval_batch_size=$(jq '.per_device_eval_batch_size' "$config_file")
+learning_rate=$(jq '.learning_rate' "$config_file")
 # we just use gradient_accumulation_steps=1, regardless of the value in the config
 # since this is just to collect stats, not to train the model
 
@@ -57,7 +58,7 @@ cmd=(
     "--bf16"
     "--bf16_full_eval"
     "--lr_scheduler_type=constant"
-    "--learning_rate=0"
+    "--learning_rate=${learning_rate}"
     "--weight_decay=1e-1"
     "--adam_beta1=0.9"
     "--adam_beta2=0.95"
