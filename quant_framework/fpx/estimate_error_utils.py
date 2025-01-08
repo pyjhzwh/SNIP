@@ -49,7 +49,7 @@ def get_quant_error(
         x_fpx_repre = cast_to_fpx_repre_dynamic_scale(
             x,
             fpx_config.fpx_format,
-            fpx_config.rowwise_quant,
+            fpx_config.quant_granularity,
             fpx_config.bits < 8 and sr_rounding,
         )
         x_diff = x - x_fpx_repre

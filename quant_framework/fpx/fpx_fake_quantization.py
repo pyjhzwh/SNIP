@@ -115,41 +115,6 @@ def cast_to_fpx_repre_dynamic_scale(
         return x_fpx_repre
 
 
-def cast_to_fpx_repre(
-    x: torch.Tensor,
-    fp8_meta_tensor,
-    fp8_tensor,
-    fpx_scheme: str,
-    rowwise_quant: bool = False,
-    sr_rounding: bool = False,
-) -> torch.Tensor:
-    x_in_dtype = x.dtype
-    if not rowwise_quant:
-        scale = fp8_meta_tensor.scale[fp8_tensor]
-        scale_inv = fp8_meta_tensor.scale_inv[fp8_tensor]
-    else:
-        scale = fp8_meta_tensor.rw_scale[fp8_tensor]
-        scale_inv = fp8_meta_tensor.rw_scale_inv[fp8_tensor]
-    x = x * scale
-    ebits, mbits = FPX_TYPE[fpx_scheme]
-    if x.dtype == torch.float32:
-        x_fpx = fp32_to_fpx_fake_quant(x, ebits, mbits, sr_rounding)
-        x_fpx_fp32 = fpx_to_fp32_fake_quant(x_fpx, ebits, mbits)
-        x_fpx_fp32 = x_fpx_fp32 * scale_inv
-        x_fpx_repre = x_fpx_fp32.to(x_in_dtype)
-        del x_fpx, x_fpx_fp32
-    elif x.dtype == torch.bfloat16:
-        x_fpx = bf16_to_fpx_fake_quant(x, ebits, mbits, sr_rounding)
-        x_fpx_bf16 = fpx_to_bf16_fake_quant(x_fpx, ebits, mbits)
-        x_fpx_bf16 = x_fpx_bf16 * scale_inv
-        x_fpx_repre = x_fpx_bf16.to(x_in_dtype)
-        del x_fpx, x_fpx_bf16
-    else:
-        raise ValueError(f"Unsupported dtype {x.dtype}")
-
-    return x_fpx_repre
-
-
 def fp32_to_fpx_fake_quant(
     x: torch.Tensor,
     ebits: int,

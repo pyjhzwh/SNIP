@@ -363,7 +363,7 @@ class FPXLinear(torch.nn.Linear, FPXBaseModule):
         self.loss_error_meta = loss_error_meta
         self.candidate_fpx_configs = None
         if self.estimate_quant_error:
-            self.candidate_fpx_configs = prepare_fpx_configs(True)
+            self.candidate_fpx_configs = prepare_fpx_configs()
         # whether to save the gradient of xgrad and wgrad
         self.save_grad = save_grad
         # whether to add noise to the ygrad of add_noise_fwd_layer_name or add_noise_bwd_layer_name
