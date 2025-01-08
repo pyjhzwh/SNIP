@@ -1,7 +1,7 @@
 import math
 import torch
 from typing import List, Optional, Union, Dict, Any
-from quant_framework.fpx.fpx_config import FPXConfig
+from quant_framework.fpx.fpx_config import FPXConfig, QGran
 from quant_framework.fpx.fpx_fake_quantization import cast_to_fpx_repre_dynamic_scale
 import numpy as np
 from scipy.optimize import Bounds, LinearConstraint, milp
@@ -11,6 +11,13 @@ import random
 
 def frob_norm(x, **kwargs):
     return x.pow(2).sum(**kwargs).sqrt()
+
+
+def get_relative_error(x, x_ref, **kwargs):
+    x_relative = (x - x_ref / x_ref).abs()
+    # in case x_ref == 0
+    x_relative = torch.where(x_ref == 0, 0.0, x_relative)
+    return frob_norm(x_relative, **kwargs)
 
 
 def deoutlier(tensor: torch.Tensor, thr: float = 10.0) -> torch.Tensor:
@@ -34,8 +41,10 @@ def get_quant_error(
     dim: int = -1,
     use_deoutlier: bool = False,
     sr_rounding: bool = False,
+    return_relative_error: bool = False,
 ) -> torch.Tensor:
     quant_errors = []
+    relative_quant_errors = []
     for fpx_config in fpx_configs:
         x_fpx_repre = cast_to_fpx_repre_dynamic_scale(
             x,
@@ -48,9 +57,15 @@ def get_quant_error(
             x_diff = deoutlier(x_diff)
         quant_error = frob_norm(x_diff, dim=dim)
         quant_errors.append(quant_error)
+        if return_relative_error:
+            relative_quant_error = get_relative_error(x, x_fpx_repre)
+            relative_quant_errors.append(relative_quant_error)
         del x_fpx_repre
     # concat all quant errors into a single tensor on dim=0, [len(fpx_configs), x.shape[-1]]
     quant_errors = torch.stack(quant_errors, dim=0)
+    if return_relative_error:
+        relative_quant_errors = torch.stack(relative_quant_errors, dim=0)
+        return quant_errors, relative_quant_errors
     return quant_errors
 
 
@@ -340,8 +355,8 @@ def get_random_fwd_fpx_configs(
 
     layer_configs = init_fwd_layer_configs(
         len(layer_names),
-        x_fpx_config=FPXConfig(8, "fp8_e3m4", True),
-        w_fpx_config=FPXConfig(8, "fp8_e3m4", True),
+        x_fpx_config=FPXConfig(8, "fp8_e3m4", QGran.tilewise),
+        w_fpx_config=FPXConfig(8, "fp8_e3m4", QGran.blockwise),
     )
 
     layer_order = list(range(len(layer_names)))
@@ -351,8 +366,8 @@ def get_random_fwd_fpx_configs(
     while cur_effi_saving <= target_efficiency * (1 - epsilon):
         original_layer_id = layer_order[cur_order_id]
         layer_configs[original_layer_id] = (
-            FPXConfig(4, "fp4_e2m1", True),
-            FPXConfig(4, "fp4_e2m1", True),
+            FPXConfig(4, "fp4_e2m1", QGran.tilewise),
+            FPXConfig(4, "fp4_e2m1", QGran.blockwise),
         )
         dic = loss_error_meta[layer_names[original_layer_id]]
         cur_effi_saving += estimate_matmul_efficiency(dic["M"], dic["N"], dic["K"])
@@ -451,9 +466,9 @@ def get_random_fpx_configs(
 
     layer_configs = init_layer_configs(
         len(layer_names),
-        x_fpx_config=FPXConfig(8, "fp8_e3m4", True),
-        w_fpx_config=FPXConfig(8, "fp8_e3m4", True),
-        ygrad_fpx_config=FPXConfig(8, "fp8_e4m3", True),
+        x_fpx_config=FPXConfig(8, "fp8_e3m4", QGran.tilewise),
+        w_fpx_config=FPXConfig(8, "fp8_e3m4", QGran.blockwise),
+        ygrad_fpx_config=FPXConfig(8, "fp8_e4m3", QGran.tilewise),
     )  # this is the best fp8 configs
 
     layer_order = list(range(len(layer_names)))
@@ -463,9 +478,9 @@ def get_random_fpx_configs(
     while cur_effi_saving <= target_efficiency * (1 - epsilon):
         original_layer_id = layer_order[cur_order_id]
         layer_configs[original_layer_id] = (
-            FPXConfig(4, "fp4_e2m1", True),
-            FPXConfig(4, "fp4_e2m1", True),
-            FPXConfig(4, "fp4_e2m1", True),
+            FPXConfig(4, "fp4_e2m1", QGran.tilewise),
+            FPXConfig(4, "fp4_e2m1", QGran.blockwise),
+            FPXConfig(4, "fp4_e2m1", QGran.tilewise),
         )
         dic = fwd_loss_error_meta[layer_names[original_layer_id]]
         cur_effi_saving += estimate_matmul_efficiency(dic["M"], dic["N"], dic["K"])

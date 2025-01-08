@@ -62,12 +62,12 @@ class _FPXLinear(torch.autograd.Function):
             fpx_inp = cast_to_fpx_repre_dynamic_scale(
                 inp,
                 fpx_configs[0].fpx_format,
-                fpx_configs[0].rowwise_quant,
+                fpx_configs[0].quant_granularity,
             )
             fpx_weight = cast_to_fpx_repre_dynamic_scale(
                 weight,
                 fpx_configs[1].fpx_format,
-                fpx_configs[1].rowwise_quant,
+                fpx_configs[1].quant_granularity,
             )
             inp.data.copy_(fpx_inp.data)
             weight.data.copy_(fpx_weight.data)
@@ -85,15 +85,18 @@ class _FPXLinear(torch.autograd.Function):
 
             # [0] for input, [1] for weight
             fwd_quant_error = [0, 0]
-            fwd_quant_error[0] = get_quant_error(
+            fwd_relative_quant_error = [0, 0]
+            fwd_quant_error[0], fwd_relative_quant_error[0] = get_quant_error(
                 inp,
                 candidate_fpx_configs[0],
                 # use_deoutlier=True,
+                return_relative_error=True,
             )
-            fwd_quant_error[1] = get_quant_error(
+            fwd_quant_error[1], fwd_relative_quant_error[1] = get_quant_error(
                 weight,
                 candidate_fpx_configs[1],
                 # use_deoutlier=True,
+                return_relative_error=True,
             )
 
             # frob_norm of input and weight
@@ -107,6 +110,8 @@ class _FPXLinear(torch.autograd.Function):
                 frob_norm(fwd_quant_error[0], dim=-1),
                 frob_norm(fwd_quant_error[1], dim=-1),
             ]
+            # fwd_relative_quant_error of input and weight
+            loss_error_meta[name]["relative_quant_error"] = fwd_relative_quant_error
 
         if add_noise > 0 and name == add_noise_fwd_layer_name:
             # add noise to output to see the impact to loss, and the impact to grad_output of the last layer
@@ -153,17 +158,18 @@ class _FPXLinear(torch.autograd.Function):
             fpx_grad_output = cast_to_fpx_repre_dynamic_scale(
                 grad_output,
                 ctx.fpx_configs[2].fpx_format,
-                ctx.fpx_configs[2].rowwise_quant,
+                ctx.fpx_configs[2].quant_granularity,
                 ctx.fpx_configs[2].bits < 8,  # gradient fp4 needs schochastic rouding
             )
             grad_output.data.copy_(fpx_grad_output.data)
 
         if ctx.estimate_quant_error:
-            bwd_quant_error = get_quant_error(
+            bwd_quant_error, relative_bwd_quant_error = get_quant_error(
                 grad_output,
                 ctx.candidate_fpx_configs[2],
                 use_deoutlier=True,
                 sr_rounding=True,
+                return_relative_error=True,
             )
             bwd_quant_error_colwise = get_quant_error(
                 grad_output,
@@ -247,6 +253,9 @@ class _FPXLinear(torch.autograd.Function):
             ctx.loss_error_meta[ctx.name]["bwd_quant_err"] = frob_norm(
                 bwd_quant_error, dim=-1
             )
+            ctx.loss_error_meta[ctx.name][
+                "relative_quant_error"
+            ] = relative_bwd_quant_error
             ctx.loss_error_meta[ctx.name]["frob_norm"].extend(
                 [
                     frob_norm(grad_output_deoutlier),

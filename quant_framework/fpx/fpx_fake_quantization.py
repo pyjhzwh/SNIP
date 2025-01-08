@@ -4,17 +4,7 @@ from typing import Union
 import triton
 import triton.language as tl
 from triton.language.extra import libdevice
-
-FPX_TYPE = {
-    "fp8_e4m3": [4, 3],
-    "fp8_e5m2": [5, 2],
-    "fp8_e3m4": [3, 4],
-    # "fp8_e2m5": [2, 5],
-    "fp9_e5m3": [5, 3],
-    "fp9_e4m4": [4, 4],
-    "fp4_e2m1": [2, 1],
-    # "fp4_e1m2": [1, 2],  #e1m2 known to have issues
-}
+from quant_framework.fpx.fpx_config import QGran, FPX_TYPE
 
 
 def _n_ones(n: int) -> int:
@@ -31,52 +21,98 @@ EXP_BIAS_BF16 = _n_ones(EBITS_BF16 - 1)
 def cast_to_fpx_repre_dynamic_scale(
     x: torch.Tensor,
     fpx_scheme: str,
-    rowwise_quant: bool = False,
+    quant_granularity: QGran,
     sr_rounding: bool = False,
     use_triton: bool = True,
+    BLOCK_SIZE: int = 128,
 ) -> torch.Tensor:
-    x_in_dtype = x.dtype
-    if fpx_scheme == "bf16":
-        return x.to(torch.bfloat16).to(x_in_dtype)
-    # fpx
-    # fpx dynamic scale
-    if not rowwise_quant:
-        local_amax = x.abs().max()
-    else:
-        local_amax = x.abs().amax(dim=-1, keepdim=True)  # rowwise max
-    ebits, mbits = FPX_TYPE[fpx_scheme]
-    exp_bias = _n_ones(ebits - 1)
-    max_fpx = (2 - 2 ** (-mbits + 1)) * 2 ** (exp_bias + 1)
-    scale = max_fpx / local_amax
-    scale_inv = 1.0 / scale
+    with torch.no_grad():
+        x_in_dtype = x.dtype
+        if fpx_scheme == "bf16":
+            return x.to(torch.bfloat16).to(x_in_dtype)
+        # fpx
+        # fpx dynamic scale
+        if quant_granularity == QGran.tensorwise:
+            local_amax = x.abs().max()
+        elif quant_granularity == QGran.rowwise:
+            local_amax = x.abs().amax(dim=-1, keepdim=True)  # rowwise max
+        elif quant_granularity == QGran.blockwise:
+            assert x.dim() == 2, "Blockwise quantization only supports 2D tensor"
+            # BLOCK_SIZE * BLOCK_SIZE blockwise max
+            orig_h, orig_w = x.shape
+            pad_h = BLOCK_SIZE - orig_h % BLOCK_SIZE
+            pad_w = BLOCK_SIZE - orig_w % BLOCK_SIZE
+            if (pad_h > 0) or (pad_w > 0):
+                x = torch.nn.functional.pad(
+                    x, (0, pad_w, 0, pad_h), mode="constant", value=0
+                )
+            h, w = x.shape
+            x = x.view(h // BLOCK_SIZE, BLOCK_SIZE, w // BLOCK_SIZE, BLOCK_SIZE)
+            local_amax = x.abs().amax(dim=(1, 3), keepdim=True)
+        elif quant_granularity == QGran.tilewise:
+            assert x.dim() == 2, "Tilewise quantization only supports 2D tensor"
+            # 1 * BLOCK_SIZE tilewise max
+            orig_h, orig_w = x.shape
+            pad_w = BLOCK_SIZE - orig_w % BLOCK_SIZE
+            if pad_w > 0:
+                x = torch.nn.functional.pad(x, (0, pad_w), mode="constant", value=0)
+            h, w = x.shape
+            x = x.view(h, w // BLOCK_SIZE, BLOCK_SIZE)
+            local_amax = x.abs().amax(dim=-1, keepdim=True)
 
-    # cast to fpx, then cast back to original dtype
-    x = x * scale
-    ebits, mbits = FPX_TYPE[fpx_scheme]
-    if use_triton:
-        x = x.to(torch.float32)
-        x_fpx = fp32_to_fpx_fake_quant_triton(x, ebits, mbits, sr_rounding)
-        x_fpx_fp32 = fpx_to_fp32_fake_quant_triton(x_fpx, ebits, mbits)
-        x_fpx_fp32 = x_fpx_fp32 * scale_inv
-        x_fpx_repre = x_fpx_fp32.to(x_in_dtype)
-        del x_fpx, x_fpx_fp32
-    else:
-        if x.dtype == torch.float32:
-            x_fpx = fp32_to_fpx_fake_quant(x, ebits, mbits, sr_rounding)
-            x_fpx_fp32 = fpx_to_fp32_fake_quant(x_fpx, ebits, mbits)
+        ebits, mbits = FPX_TYPE[fpx_scheme]
+        exp_bias = _n_ones(ebits - 1)
+        max_fpx = (2 - 2 ** (-mbits + 1)) * 2 ** (exp_bias + 1)
+        scale = max_fpx / local_amax
+        scale_inv = 1.0 / scale
+
+        # cast to fpx, then cast back to original dtype
+        x = x * scale
+        # print(f"x_scaled: {x[28, 61]}")
+        # reshape to original shape
+        ebits, mbits = FPX_TYPE[fpx_scheme]
+        if use_triton:
+            x = x.to(torch.float32)
+            x_fpx = fp32_to_fpx_fake_quant_triton(x, ebits, mbits, sr_rounding)
+            x_fpx_fp32 = fpx_to_fp32_fake_quant_triton(x_fpx, ebits, mbits)
             x_fpx_fp32 = x_fpx_fp32 * scale_inv
             x_fpx_repre = x_fpx_fp32.to(x_in_dtype)
+            if (
+                quant_granularity == QGran.blockwise
+                or quant_granularity == QGran.tilewise
+            ):
+                x_fpx_repre = x_fpx_repre.view(h, w)
+                x_fpx_repre = x_fpx_repre[:orig_h, :orig_w]
             del x_fpx, x_fpx_fp32
-        elif x.dtype == torch.bfloat16:
-            x_fpx = bf16_to_fpx_fake_quant(x, ebits, mbits, sr_rounding)
-            x_fpx_bf16 = fpx_to_bf16_fake_quant(x_fpx, ebits, mbits)
-            x_fpx_bf16 = x_fpx_bf16 * scale_inv
-            x_fpx_repre = x_fpx_bf16.to(x_in_dtype)
-            del x_fpx, x_fpx_bf16
         else:
-            raise ValueError(f"Unsupported dtype {x.dtype}")
+            if x.dtype == torch.float32:
+                x_fpx = fp32_to_fpx_fake_quant(x, ebits, mbits, sr_rounding)
+                x_fpx_fp32 = fpx_to_fp32_fake_quant(x_fpx, ebits, mbits)
+                x_fpx_fp32 = x_fpx_fp32 * scale_inv
+                x_fpx_repre = x_fpx_fp32.to(x_in_dtype)
+                if (
+                    quant_granularity == QGran.blockwise
+                    or quant_granularity == QGran.tilewise
+                ):
+                    x_fpx_repre = x_fpx_repre.view(h, w)
+                    x_fpx_repre = x_fpx_repre[:orig_h, :orig_w]
+                del x_fpx, x_fpx_fp32
+            elif x.dtype == torch.bfloat16:
+                x_fpx = bf16_to_fpx_fake_quant(x, ebits, mbits, sr_rounding)
+                x_fpx_bf16 = fpx_to_bf16_fake_quant(x_fpx, ebits, mbits)
+                x_fpx_bf16 = x_fpx_bf16 * scale_inv
+                x_fpx_repre = x_fpx_bf16.to(x_in_dtype)
+                if (
+                    quant_granularity == QGran.blockwise
+                    or quant_granularity == QGran.tilewise
+                ):
+                    x_fpx_repre = x_fpx_repre.view(h, w)
+                    x_fpx_repre = x_fpx_repre[:orig_h, :orig_w]
+                del x_fpx, x_fpx_bf16
+            else:
+                raise ValueError(f"Unsupported dtype {x.dtype}")
 
-    return x_fpx_repre
+        return x_fpx_repre
 
 
 def cast_to_fpx_repre(
@@ -620,6 +656,17 @@ def fpx_to_fp32_fake_quant_triton(
     )
 
     return out
+
+
+import struct
+
+
+def binary(num, dtype):
+    if dtype == torch.float16 or dtype == torch.bfloat16:
+        packed = struct.pack("!e", num)  # Pack as 16-bit signed integer
+    if dtype == torch.int16 or dtype == torch.uint16:
+        packed = struct.pack("!h", num)
+    return "".join(f"{byte:08b}" for byte in packed)
 
 
 def bf16_to_fpx_fake_quant(

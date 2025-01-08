@@ -14,7 +14,9 @@ from quant_framework.fpx.fpx_fake_quantization import (
     fpx_to_bf16_fake_quant,
     fp32_to_fpx_fake_quant_triton,
     fpx_to_fp32_fake_quant_triton,
+    cast_to_fpx_repre_dynamic_scale,
 )
+from quant_framework.fpx.fpx_config import QGran
 
 
 def binary(num):
@@ -88,7 +90,7 @@ for key, value in FPX_TYPE.items():
     amax = torch.max(torch.abs(x))
     exp_bias = 1 << (ebits - 1) - 1
     max_fpx = (2 - 2 ** (-mbits + 1)) * 2 ** (exp_bias + 1)
-    scale = 1.0  # (max_fpx / amax).to(torch.float32)
+    scale = (max_fpx / amax).to(torch.float32)
     x_fpx = bf16_to_fpx_fake_quant(x * scale, ebits, mbits)
     x_fpx_bf16 = fpx_to_bf16_fake_quant(x_fpx, ebits, mbits) / scale
 
@@ -125,6 +127,13 @@ for key, value in FPX_TYPE.items():
         x_fpx_bf16_sr_triton = x_fpx_bf16_sr_triton.to(torch.bfloat16)
         assert not torch.eq(x_fpx, x_fpx_sr_triton).all()
         assert not torch.eq(x_fpx_bf16, x_fpx_bf16_sr_triton).all()
+        x_fpx_bf16_sr_dynamic_scale = cast_to_fpx_repre_dynamic_scale(
+            x,
+            key,
+            QGran.tensorwise,
+            sr_rounding=True,
+            use_triton=False,
+        )
 
     exp_bias = 2 ** (ebits - 1) - 1
     atol = pow(2, exp_bias - mbits - 1)  # subnormal / 2.0
@@ -134,4 +143,38 @@ for key, value in FPX_TYPE.items():
     if "fp4" in key:
         torch.testing.assert_close(x_fpx_bf16_sr, x, atol=atol, rtol=rtol)
         torch.testing.assert_close(x_fpx_bf16_sr_triton, x, atol=atol, rtol=rtol)
+        torch.testing.assert_close(x_fpx_bf16_sr_dynamic_scale, x, atol=atol, rtol=rtol)
 print(f"bf16 passed test of {list(FPX_TYPE.keys())}")
+
+torch.manual_seed(1)
+x = torch.randn((256, 256), dtype=torch.bfloat16, device="cuda")
+for key, value in FPX_TYPE.items():
+    key, value = "fp4_e2m1", [2, 1]
+    ebits, mbits = value[0], value[1]
+    exp_bias = 2 ** (ebits - 1) - 1
+    atol = pow(2, exp_bias - mbits - 1)  # subnormal / 2.0
+    rtol = pow(2, -mbits - 1)  # machine epsilon
+    for quant_granularity in [
+        QGran.tensorwise,
+        QGran.rowwise,
+        QGran.blockwise,
+        QGran.tilewise,
+    ]:
+        for sr_rounding in [False, True]:
+            for use_triton in [False, True]:
+
+                x_fpx_repre = cast_to_fpx_repre_dynamic_scale(
+                    x,
+                    key,
+                    quant_granularity,
+                    sr_rounding=sr_rounding,
+                    use_triton=use_triton,
+                )
+                torch.testing.assert_close(
+                    x_fpx_repre,
+                    x,
+                    rtol=rtol * 2 if sr_rounding else rtol,
+                    atol=atol * 2 if sr_rounding else atol,
+                )
+
+print(f"cast_to_fpx_repre_dynamic_scale passed test of {list(FPX_TYPE.keys())}")
