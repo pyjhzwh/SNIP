@@ -233,6 +233,7 @@ if __name__ == "__main__":
             bwd_w_err_dict,
             layer_names,
             rank_by_key="quant_err",
+            baseline_loss=baseline_loss,
             minimize_key=True,
             efficiency_budget=target_efficiency_saving,
         )
@@ -258,6 +259,7 @@ if __name__ == "__main__":
             bwd_w_err_dict,
             layer_names,
             rank_by_key="relative_quant_error",
+            baseline_loss=baseline_loss,
             minimize_key=True,
             efficiency_budget=target_efficiency_saving,
         )
@@ -281,6 +283,7 @@ if __name__ == "__main__":
                 get_random_fpx_configs(
                     overall_fwd_loss_err_meta,
                     layer_names,
+                    baseline_loss=baseline_loss,
                     target_efficiency_saving=target_efficiency_saving,
                     seed=args.random_seed + i,
                     bwd_w_err_dict=bwd_w_err_dict,

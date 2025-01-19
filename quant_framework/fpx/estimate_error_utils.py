@@ -321,13 +321,17 @@ def init_layer_configs(
 def get_estimate_error_for_configs(
     loss_error_meta: Dict[str, Any],
     fpx_configs: Dict[str, Any],
+    baseline_loss: Optional[float] = None,
     bwd_w_err_dict: Optional[Dict[str, Any]] = None,
     len_layers: Optional[int] = None,
 ):
     total_error = 0
     for k, fpx_config in fpx_configs.items():
         idx = loss_error_meta[k]["fpx_configs"].index(fpx_config)
-        total_error += loss_error_meta[k]["fwd_loss_err"][idx]  # fwd loss_err
+        if baseline_loss is not None:
+            total_error += loss_error_meta[k]["fwd_loss_err"][idx] / baseline_loss
+        else:
+            total_error += loss_error_meta[k]["fwd_loss_err"][idx]  # fwd loss_err
         if bwd_w_err_dict is not None:
             total_error += bwd_w_err_dict[k][idx] / len_layers  # bwd w_err
 
@@ -448,6 +452,7 @@ def get_best_fpx_configs_given_efficiency_budget(
 def get_random_fpx_configs(
     fwd_loss_error_meta: Dict[str, Any],
     layer_names,
+    baseline_loss,
     target_efficiency_saving=0.0,
     seed=None,
     bwd_w_err_dict=None,
@@ -500,6 +505,7 @@ def get_random_fpx_configs(
         random_layer_config,
         bwd_w_err_dict=bwd_w_err_dict,
         len_layers=len(layer_names),
+        baseline_loss=baseline_loss,
     )
 
     return (
@@ -514,6 +520,7 @@ def get_best_fpx_configs_rank_by_key_given_efficiency_budget(
     bwd_w_err_dict: Dict[str, Any],
     layer_names: List[str],
     rank_by_key: str,
+    baseline_loss: float,
     minimize_key: bool = True,
     efficiency_budget: float = 0.01,
 ):
@@ -559,6 +566,7 @@ def get_best_fpx_configs_rank_by_key_given_efficiency_budget(
         best_layer_config,
         bwd_w_err_dict=bwd_w_err_dict,
         len_layers=len(layer_names),
+        baseline_loss=baseline_loss,
     )  # loss_err + w_err
 
     return (
