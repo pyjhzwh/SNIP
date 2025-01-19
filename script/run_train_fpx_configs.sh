@@ -1,6 +1,5 @@
 #!/bin/sh
 
-export CUDA_VISIBLE_DEVICES=2
 export CUBLAS_WORKSPACE_CONFIG=:4096:8  # for deterministic
 
 # Parse arguments
@@ -100,7 +99,7 @@ if [[ -z "$efficiency_saving" ]]; then
 
 else
     # Run fpx experiments for the given efficiency_saving
-    exp_names=("best" "best_quant_err")
+    exp_names=("best" "best_quant_err" "best_rel_quant_err")
     for i in $(seq 0 $((num_random - 1))); do
         exp_names+=("random_${i}")
     done
