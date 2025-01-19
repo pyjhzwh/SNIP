@@ -14,6 +14,8 @@ def frob_norm(x, **kwargs):
 
 
 def get_relative_error(x, x_ref, **kwargs):
+    x = x.to(torch.float32)
+    x_ref = x_ref.to(torch.float32)
     x_relative = (x - x_ref / x_ref).abs()
     # in case x_ref == 0
     x_relative = torch.where(x_ref == 0, 0.0, x_relative)
@@ -58,7 +60,7 @@ def get_quant_error(
         quant_error = frob_norm(x_diff, dim=dim)
         quant_errors.append(quant_error)
         if return_relative_error:
-            relative_quant_error = get_relative_error(x, x_fpx_repre)
+            relative_quant_error = get_relative_error(x_fpx_repre, x)
             relative_quant_errors.append(relative_quant_error)
         del x_fpx_repre
     # concat all quant errors into a single tensor on dim=0, [len(fpx_configs), x.shape[-1]]
@@ -320,13 +322,14 @@ def get_estimate_error_for_configs(
     loss_error_meta: Dict[str, Any],
     fpx_configs: Dict[str, Any],
     bwd_w_err_dict: Optional[Dict[str, Any]] = None,
+    len_layers: Optional[int] = None,
 ):
     total_error = 0
     for k, fpx_config in fpx_configs.items():
         idx = loss_error_meta[k]["fpx_configs"].index(fpx_config)
         total_error += loss_error_meta[k]["fwd_loss_err"][idx]  # fwd loss_err
         if bwd_w_err_dict is not None:
-            total_error += 0.1 * bwd_w_err_dict[k][idx]  # bwd w_err
+            total_error += bwd_w_err_dict[k][idx] / len_layers  # bwd w_err
 
     return total_error
 
@@ -413,9 +416,11 @@ def get_best_fpx_configs_given_efficiency_budget(
     # normalized loss error by baseline loss
     layer_loss_err = np.array(layer_loss_err) / baseline_loss
     # w_err already normalized by w_norm
-    layer_w_err = np.array([bwd_w_err_dict[layer_name] for layer_name in layer_names])
+    layer_w_err = np.array(
+        [bwd_w_err_dict[layer_name] for layer_name in layer_names]
+    ) / len(layer_names)
     # err due to quantization is the (weighted) sum of loss_err and w_err
-    layer_err = layer_loss_err + 0.1 * layer_w_err
+    layer_err = layer_loss_err + layer_w_err
     # minimize loss_err + w_err while satisfying target efficiency budget
     # minimize loss error while satisfying target efficiency budget
     solution, efficiency_saving_of_sol, best_error = knapsack_multi_choice_ILP(
@@ -494,6 +499,7 @@ def get_random_fpx_configs(
         fwd_loss_error_meta,
         random_layer_config,
         bwd_w_err_dict=bwd_w_err_dict,
+        len_layers=len(layer_names),
     )
 
     return (
@@ -552,6 +558,7 @@ def get_best_fpx_configs_rank_by_key_given_efficiency_budget(
         fwd_loss_error_meta,
         best_layer_config,
         bwd_w_err_dict=bwd_w_err_dict,
+        len_layers=len(layer_names),
     )  # loss_err + w_err
 
     return (

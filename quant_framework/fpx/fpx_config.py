@@ -77,18 +77,18 @@ def prepare_fpx_configs() -> List[List[List[FPXConfig]]]:
     ]
     fwd_x_configs = [
         [8, QGran.tilewise, ["fp8_e3m4"]],
-        [6, QGran.tilewise, ["fp6_e3m2"]],
-        # [4, QGran.tilewise, ["fp4_e2m1"]],
+        # [6, QGran.tilewise, ["fp6_e3m2"]],
+        [4, QGran.tilewise, ["fp4_e2m1"]],
     ]
     fwd_w_configs = [
         [8, QGran.blockwise, ["fp8_e3m4"]],
-        [6, QGran.blockwise, ["fp6_e3m2"]],
-        # [4, QGran.blockwise, ["fp4_e2m1"]],
+        # [6, QGran.blockwise, ["fp6_e3m2"]],
+        [4, QGran.blockwise, ["fp4_e2m1"]],
     ]
     bwd_layer_configs = [
         [8, QGran.tilewise, ["fp8_e4m3"]],
-        [6, QGran.tilewise, ["fp6_e3m2"]],
-        # [4, QGran.tilewise, ["fp4_e2m1"]],
+        # [6, QGran.tilewise, ["fp6_e3m2"]],
+        [4, QGran.tilewise, ["fp4_e2m1"]],
     ]
 
     fpx_configs = []  # [None for _ in range(fwd_tensor_nums+bwd_tensor_nums)],

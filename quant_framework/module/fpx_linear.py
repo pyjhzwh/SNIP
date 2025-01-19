@@ -111,7 +111,7 @@ class _FPXLinear(torch.autograd.Function):
                 frob_norm(fwd_quant_error[1], dim=-1),
             ]
             # fwd_relative_quant_error of input and weight
-            loss_error_meta[name]["relative_quant_error"] = fwd_relative_quant_error
+            loss_error_meta[name]["relative_quant_error"] = [fwd_relative_quant_error[0], fwd_relative_quant_error[1]]
 
         if add_noise > 0 and name == add_noise_fwd_layer_name:
             # add noise to output to see the impact to loss, and the impact to grad_output of the last layer
@@ -253,9 +253,7 @@ class _FPXLinear(torch.autograd.Function):
             ctx.loss_error_meta[ctx.name]["bwd_quant_err"] = frob_norm(
                 bwd_quant_error, dim=-1
             )
-            ctx.loss_error_meta[ctx.name][
-                "relative_quant_error"
-            ] = relative_bwd_quant_error
+            ctx.loss_error_meta[ctx.name]["relative_quant_error"].append(relative_bwd_quant_error)
             ctx.loss_error_meta[ctx.name]["frob_norm"].extend(
                 [
                     frob_norm(grad_output_deoutlier),

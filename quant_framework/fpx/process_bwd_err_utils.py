@@ -4,6 +4,7 @@ import os
 import sys
 import itertools
 import torch
+from tqdm import tqdm
 
 # add parent directory to path
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -165,7 +166,7 @@ def process_layer(
 ):
     total_wgrad_error_dict = {}
     total_w_error_dict = {}
-    for layer_idx in range(num_layers):
+    for layer_idx in tqdm(range(num_layers), desc="Processing layers"):
         for type_i, layer_type in enumerate(layer_types):
             key = f"{layer_idx}.{layer_type}"
             total_wgrad_error = 0

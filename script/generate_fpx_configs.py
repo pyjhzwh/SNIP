@@ -63,6 +63,7 @@ def combine_meta(meta_list: List[Dict[str, Any]]):
         "K",
         "fwd_quant_error",
         "bwd_quant_err",
+        "relative_quant_error",
     ]
     for meta in meta_list:
         for k, v in meta.items():
@@ -75,7 +76,12 @@ def combine_meta(meta_list: List[Dict[str, Any]]):
                             v.pop(k_key)
             else:
                 for k_key in v.keys():
-                    if k_key in ["fwd_loss_err", "fwd_quant_error", "bwd_quant_err"]:
+                    if k_key in [
+                        "fwd_loss_err",
+                        "fwd_quant_error",
+                        "bwd_quant_err",
+                        "relative_quant_error",
+                    ]:
                         fwd_loss_err = combined_meta[k][k_key]
                         fwd_loss_err = [
                             err + v[k_key][i] for i, err in enumerate(fwd_loss_err)
@@ -85,7 +91,12 @@ def combine_meta(meta_list: List[Dict[str, Any]]):
     # finally, avrage the combined meta
     for k, v in combined_meta.items():
         for k_key in v.keys():
-            if k_key in ["fwd_loss_err", "fwd_quant_error", "bwd_quant_err"]:
+            if k_key in [
+                "fwd_loss_err",
+                "fwd_quant_error",
+                "bwd_quant_err",
+                "relative_quant_error",
+            ]:
                 fwd_loss_err = combined_meta[k][k_key]
                 combined_meta[k][k_key] = [err / len(meta_list) for err in fwd_loss_err]
     # print(combined_meta)
@@ -100,12 +111,17 @@ def combine_meta(meta_list: List[Dict[str, Any]]):
             v["fpx_configs"],
             [v["fwd_quant_error"][0], v["fwd_quant_error"][1], v["bwd_quant_err"]],
         )
+        _, final_meta[k]["relative_quant_error"] = get_combined_fpx_configs_and_err(
+            v["fpx_configs"],
+            v["relative_quant_error"],
+        )
         for k_key in v.keys():
             if k_key in [
                 "fpx_configs",
                 "fwd_loss_err",
                 "fwd_quant_error",
                 "bwd_quant_err",
+                "relative_quant_error",
             ]:
                 continue
             else:
@@ -128,12 +144,6 @@ if __name__ == "__main__":
         help="target efficiency saving, representing fraction of gemms using fp4 instead of fp8 (default: 0.0)",
     )
     parser.add_argument(
-        "--num_random",
-        type=int,
-        default=5,
-        help="Optional integer representing number of random samples (default: 5)",
-    )
-    parser.add_argument(
         "--random_seed",
         type=int,
         default=0,
@@ -154,6 +164,7 @@ if __name__ == "__main__":
     step = config["collect_stats_max_steps"]
     save_grad_dir = config["save_grad_dir"]
     meta_parent_dir_path = config["meta_parent_dir_path"]
+    num_random = config["num_random"]
 
     last_layer_key = f"{num_layers - 1}.{layer_types[-1]}"
     save_grad_dir_bwd = f"{save_grad_dir}/bwd_{last_layer_key}"
@@ -237,7 +248,34 @@ if __name__ == "__main__":
             f"quant_err, efficiency_saving: {best_quant_err_efficiency_saving:.4f}, estimate_error: {best_quant_err_est_err:.4f}"
         )
 
-        for i in range(args.num_random):
+        # minimize rel_quant_err given efficiency budget
+        (
+            best_rel_quant_err_fpx_config,
+            best_rel_quant_err_est_err,
+            best_rel_quant_err_efficiency_saving,
+        ) = get_best_fpx_configs_rank_by_key_given_efficiency_budget(
+            overall_fwd_loss_err_meta,
+            bwd_w_err_dict,
+            layer_names,
+            rank_by_key="relative_quant_error",
+            minimize_key=True,
+            efficiency_budget=target_efficiency_saving,
+        )
+        best_rel_quant_err_fpx_config["efficiency_saving"] = (
+            best_rel_quant_err_efficiency_saving
+        )
+        best_rel_quant_err_fpx_config["estimate_loss_error"] = (
+            best_rel_quant_err_est_err
+        )
+        torch.save(
+            best_rel_quant_err_fpx_config,
+            os.path.join(save_dir, f"best_rel_quant_err.pt"),
+        )
+        print(
+            f"rel_q_err, efficiency_saving: {best_rel_quant_err_efficiency_saving:.4f}, estimate_error: {best_rel_quant_err_est_err:.4f}"
+        )
+
+        for i in range(num_random):
             # get 5 random configs
             random_fpx_config, random_efficiency_saving, estimate_loss_error = (
                 get_random_fpx_configs(
