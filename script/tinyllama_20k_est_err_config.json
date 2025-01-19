@@ -1,0 +1,32 @@
+{
+    "model_name_or_path": "/data6/panyj/llm_output/tinyllama_20k/bf16/checkpoint-21000",
+    "resume_from_checkpoint": "/data6/panyj/llm_output/tinyllama_20k/bf16/checkpoint-21000",
+    "dataset_name": "/data6/panyj/dataset/llm/slim_star",
+    "cache_dir": "/data6/panyj/dataset/llm",
+    "grouped_dataset_name": "/data6/panyj/dataset/llm/slim_star",
+    "num_layers": 22,
+    "layer_types": [
+        "self_attn.q_proj",
+        "self_attn.k_proj",
+        "self_attn.v_proj",
+        "self_attn.o_proj",
+        "mlp.gate_proj",
+        "mlp.up_proj",
+        "mlp.down_proj"
+    ],
+    "num_ranks": 4,
+    "global_batch_size": 64,
+    "per_device_train_batch_size": 2,
+    "per_device_eval_batch_size": 8,
+    "lr_scheduler_type": "constant",
+    "learning_rate": 4e-5,
+    "add_noise_num": 1,
+    "max_grad_norm": 1.0,
+    "save_grad_dir": "/data6/panyj/llm_output/stats/tinyllama_21k/gradient",
+    "meta_parent_dir_path": "/data6/panyj/llm_output/tinyllama_20k/21k_est_err",
+    "wandb_project": "tinyllama_20k",
+    "num_random": 3,
+    "collect_stats_max_steps": 21001,
+    "train_max_step": 22000,
+    "additional_bf16_fwd_every_n_steps": 10
+}
