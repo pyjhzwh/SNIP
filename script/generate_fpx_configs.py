@@ -14,6 +14,7 @@ from quant_framework.fpx.estimate_error_utils import (
     get_best_fpx_configs_given_efficiency_budget,
     get_random_fpx_configs,
     get_best_fpx_configs_rank_by_key_given_efficiency_budget,
+    fpx_configs_ids_or_types,
 )
 from quant_framework.fpx.process_bwd_err_utils import process_bwd_err
 
@@ -148,6 +149,18 @@ if __name__ == "__main__":
         type=int,
         default=0,
         help="Optional integer representing random seed (default: 0)",
+    )
+    parser.add_argument(
+        "--layer_ids",
+        nargs="+",
+        default=None,
+        help="List of layer ids to use fp4_e2m1",
+    )
+    parser.add_argument(
+        "--layer_types",
+        nargs="+",
+        default=None,
+        help="List of layer types to use fp4_e2m1",
     )
 
     # Parse the arguments
@@ -298,3 +311,40 @@ if __name__ == "__main__":
                 random_fpx_config,
                 os.path.join(save_dir, f"random_{i}.pt"),
             )
+
+    if args.layer_ids is not None or args.layer_types is not None:
+        assert (
+            args.layer_ids is not None or args.layer_types is not None
+        ), "either layer_ids or layer_types should be provided"
+        save_dir = f"{meta_parent_dir_path}/fpx_configs/empirical"
+        os.makedirs(save_dir, exist_ok=True)
+        layer_names = get_layer_names(num_layers, layer_types)
+        layer_ids = (
+            [int(layer_id) for layer_id in args.layer_ids] if args.layer_ids else None
+        )
+        layer_types = args.layer_types
+        fpx_config, effi_saving, estimate_loss_error = fpx_configs_ids_or_types(
+            overall_fwd_loss_err_meta,
+            layer_names,
+            layer_ids,
+            layer_types,
+        )
+        fpx_config["efficiency_saving"] = effi_saving
+        fpx_config["estimate_loss_error"] = estimate_loss_error
+        print(
+            f"layer_ids, efficiency_saving: {effi_saving:.4f}, estimate_error: {estimate_loss_error:.4f}"
+        )
+        layer_ids_str = ",".join(args.layer_ids) if args.layer_ids else None
+        layer_types_str = ",".join(args.layer_types) if args.layer_types else None
+        name = (
+            f"layer_ids_{layer_ids_str}"
+            if layer_ids_str is not None
+            else f"layer_types_{layer_types_str}"
+        )
+        torch.save(
+            fpx_config,
+            os.path.join(
+                save_dir,
+                f"{name}.pt",
+            ),
+        )

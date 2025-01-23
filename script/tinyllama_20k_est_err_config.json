@@ -28,5 +28,7 @@
     "num_random": 3,
     "collect_stats_max_steps": 21001,
     "train_max_step": 22000,
-    "additional_bf16_fwd_every_n_steps": 10
+    "additional_bf16_fwd_every_n_steps": 10,
+    "save_steps": 1000,
+    "gradient_checkpointing": false
 }

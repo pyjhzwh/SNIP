@@ -574,3 +574,50 @@ def get_best_fpx_configs_rank_by_key_given_efficiency_budget(
         estimate_fwd_bwd_error,
         efficiency_saving_of_sol,
     )
+
+
+def fpx_configs_ids_or_types(
+    fwd_loss_error_meta: Dict[str, Any],
+    layer_names,
+    layer_ids: Optional[List[int]] = None,
+    layer_types: Optional[List[str]] = None,
+):
+    """
+    given the target efficiency saving, random assign fp8 and fp4 to every layer
+    """
+    (
+        _,
+        _,
+        _,
+        _,
+        baseline_efficiency,
+    ) = extract_efficiency_and_loss_from_meta(fwd_loss_error_meta)
+
+    cur_effi_saving = 0
+
+    final_layer_configs = {}
+    for layer_name in layer_names:
+        layer_id = int(layer_name.split(".")[0])
+        layer_type = layer_name.split(".", maxsplit=1)[1]
+        if (layer_ids is not None and layer_id in layer_ids) or (
+            layer_types is not None and layer_type in layer_types
+        ):
+            dic = fwd_loss_error_meta[layer_name]
+            final_layer_configs[layer_name] = (
+                FPXConfig(4, "fp4_e2m1", QGran.tilewise),
+                FPXConfig(4, "fp4_e2m1", QGran.blockwise),
+                FPXConfig(4, "fp4_e2m1", QGran.tilewise),
+            )
+            cur_effi_saving += estimate_matmul_efficiency(dic["M"], dic["N"], dic["K"])
+        else:
+            final_layer_configs[layer_name] = (
+                FPXConfig(8, "fp8_e3m4", QGran.tilewise),
+                FPXConfig(8, "fp8_e3m4", QGran.blockwise),
+                FPXConfig(8, "fp8_e4m3", QGran.tilewise),
+            )
+
+    return (
+        final_layer_configs,
+        cur_effi_saving / baseline_efficiency,
+        -1,
+    )
