@@ -198,6 +198,12 @@ class ModelArguments:
             "help": "Enable FP8 quantization for the specified layer, the remaining layer use bf16"
         },
     )
+    fp6_layer: Optional[str] = field(
+        default=None,
+        metadata={
+            "help": "Enable FP6 quantization for the specified layer, the remaining layer use bf16"
+        },
+    )
     fp4_layer: Optional[str] = field(
         default=None,
         metadata={
@@ -242,6 +248,12 @@ class ModelArguments:
         default=False,
         metadata={"help": "Enable profiling on runtime"},
     )
+    resume_from_checkpoint_wo_optimizer: Optional[str] = field(
+        default=None,
+        metadata={
+            "help": "The path to a folder with a valid checkpoint for the model, without the optimizer"
+        },
+    )
 
     def __post_init__(self):
         if self.config_overrides is not None and (
@@ -250,9 +262,18 @@ class ModelArguments:
             raise ValueError(
                 "--config_overrides can't be used in combination with --config_name or --model_name_or_path"
             )
+        # if more than one fpX_layer is specified, raise error
+        if self.fp8_layer is not None and self.fp6_layer is not None:
+            raise ValueError(
+                "--fp8_layer and --fp6_layer can't be used at the same time"
+            )
         if self.fp8_layer is not None and self.fp4_layer is not None:
             raise ValueError(
                 "--fp8_layer and --fp4_layer can't be used at the same time"
+            )
+        if self.fp6_layer is not None and self.fp4_layer is not None:
+            raise ValueError(
+                "--fp6_layer and --fp4_layer can't be used at the same time"
             )
 
 
@@ -643,6 +664,7 @@ def main():
         estimate_quant_error=model_args.estimate_quant_error,
         loss_error_meta=loss_error_meta,
         fp8_layer=model_args.fp8_layer,
+        fp6_layer=model_args.fp6_layer,
         fp4_layer=model_args.fp4_layer,
         save_grad=model_args.save_grad,
         add_noise=model_args.add_noise,
@@ -879,6 +901,7 @@ def main():
         enable_additional_bf16_fwd=model_args.enable_additional_bf16_fwd,
         additional_bf16_fwd_every_n_steps=model_args.additional_bf16_fwd_every_n_steps,
         estimate_quant_error=model_args.estimate_quant_error,
+        resume_from_checkpoint_wo_optimizer=model_args.resume_from_checkpoint_wo_optimizer,
     )
     trainer.add_callback(
         DumpEstErrorMetaCallback(
