@@ -60,7 +60,7 @@ export WANDB_PROJECT="$wandb_project"
 
 # Check if efficiency_saving is provided
 if [[ -z "$efficiency_saving" && -z "$fp4_layer_ids" && -z "$fp4_layer_types" ]]; then
-    run_name="bf16"
+    run_name="fp8"
     output_dir="${meta_parent_dir_path}/../${run_name}"
 
     # Define the command
@@ -115,6 +115,8 @@ if [[ -z "$efficiency_saving" && -z "$fp4_layer_ids" && -z "$fp4_layer_types" ]]
         "--enable_additional_bf16_fwd=True"
         "--additional_bf16_fwd_every_n_steps=${additional_bf16_fwd_every_n_steps}"
         "--gradient_checkpointing=${gradient_checkpointing}"
+        "--fpx=True"
+        "--fp8_layer=all"
     )
 
     # Run the command

@@ -109,6 +109,10 @@ cp /data6/panyj/dataset/llm/SlimPajama-6B_grouped_2048/validation/* /data6/panyj
 echo "{"splits": ["train", "validation"]}" > /data6/panyj/dataset/llm/slim_star/dataset_dict.json
 ```
 
+### RedPajama
+[Redpajama-1B](https://huggingface.co/datasets/togethercomputer/RedPajama-Data-1T-Sample). We use the  1B-token sample of the [RedPajama-1T](https://huggingface.co/datasets/togethercomputer/RedPajama-Data-1T) dataset.
+```
+python script/prepare_dataset/prepare_redparjama.py --source_path /data6/panyj/dataset/llm/RedPajama-Data-1T-Sample --target_path /data6/panyj/dataset/llm/RedPajama-1B_grouped_2048 --tokenizer_path openlm-research/open_llama_3b --block_size 2048
+```
 
 ## TODO
-- save_grad, only save ygrad (right now also save )

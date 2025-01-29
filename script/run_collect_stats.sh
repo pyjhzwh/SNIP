@@ -4,6 +4,7 @@
 while [[ "$#" -gt 0 ]]; do
     case $1 in
         --config_file) config_file="$2"; shift ;;
+        --use_accelerate) use_accelerate=true ;;
         *) echo "Unknown parameter passed: $1"; exit 1 ;;
     esac
     shift
@@ -13,6 +14,8 @@ if [[ -z "$config_file" ]]; then
     echo "Error: --config_file is required."
     exit 1
 fi
+
+use_accelerate="${use_accelerate:-false}"
 
 # Load configuration from JSON
 output_dir=$(jq -r '.meta_parent_dir_path' "$config_file")
@@ -33,15 +36,29 @@ per_device_eval_batch_size=$(jq '.per_device_eval_batch_size' "$config_file")
 learning_rate=$(jq '.learning_rate' "$config_file")
 # we just use gradient_accumulation_steps=1, regardless of the value in the config
 # since this is just to collect stats, not to train the model
+gradient_checkpointing=$(jq '.gradient_checkpointing' "$config_file")
+resume_from_checkpoint_wo_optimizer=$(jq -r '.resume_from_checkpoint_wo_optimizer // empty' "$config_file")
 
 # Set environment variables
 export CUDA_VISIBLE_DEVICES=$(seq -s, 0 $((num_ranks - 1)))
 export CUBLAS_WORKSPACE_CONFIG=":4096:8"  # for deterministic runs
 
 # 1. Get the basic metadata for estimating the proxy quality metric
-cmd=(
-    "/data3/panyj/anaconda3/envs/llm_venv/bin/torchrun"
-    "--nproc_per_node=${num_ranks}"
+if [ "$use_accelerate" = false ]; then
+    cmd=(
+        "/data3/panyj/anaconda3/envs/llm_venv/bin/torchrun"
+        "--nproc_per_node=${num_ranks}"
+    )
+else
+    cmd=(
+        "/data3/panyj/anaconda3/envs/llm_venv/bin/accelerate"
+        "launch"
+        "--config_file=/data3/panyj/llm/QuantFramework/script/deepspeed_config_collect_stats.yaml"
+    )
+fi
+cmd+=(
+    # "/data3/panyj/anaconda3/envs/llm_venv/bin/torchrun"
+    # "--nproc_per_node=${num_ranks}"
     "run_clm.py"
     "--model_name_or_path=${model_name_or_path}"
     "--resume_from_checkpoint=${resume_from_checkpoint}"
@@ -51,7 +68,6 @@ cmd=(
     "--grouped_dataset_name=${grouped_dataset_name}"
     "--preprocessing_num_workers=32"
     "--do_train"
-    "--do_eval"
     "--dataloader_num_workers=8"
     "--per_device_train_batch_size=${per_device_train_batch_size}"
     "--per_device_eval_batch_size=${per_device_eval_batch_size}"
@@ -86,9 +102,21 @@ mkdir -p "$SAVE_GRAD_DIR"
 
 output_tmp="${output_dir}/../tmp"
 for add_noise in $(seq 0 $add_noise_num); do
-    cmd=(
-        "/data3/panyj/anaconda3/envs/llm_venv/bin/torchrun"
-        "--nproc_per_node=${num_ranks}"
+    if [ "$use_accelerate" = false ]; then
+        cmd=(
+            "/data3/panyj/anaconda3/envs/llm_venv/bin/torchrun"
+            "--nproc_per_node=${num_ranks}"
+        )
+    else
+        cmd=(
+            "/data3/panyj/anaconda3/envs/llm_venv/bin/accelerate"
+            "launch"
+            "--config_file=/data3/panyj/llm/QuantFramework/script/deepspeed_config_collect_stats.yaml"
+        )
+    fi
+    cmd+=(
+        # "/data3/panyj/anaconda3/envs/llm_venv/bin/torchrun"
+        # "--nproc_per_node=${num_ranks}"
         "run_clm.py"
         "--model_name_or_path=${model_name_or_path}"
         "--resume_from_checkpoint=${resume_from_checkpoint}"
@@ -98,7 +126,6 @@ for add_noise in $(seq 0 $add_noise_num); do
         "--grouped_dataset_name=${grouped_dataset_name}"
         "--preprocessing_num_workers=32"
         "--do_train"
-        "--do_eval"
         "--dataloader_num_workers=8"
         "--per_device_train_batch_size=${per_device_train_batch_size}"
         "--per_device_eval_batch_size=${per_device_eval_batch_size}"
@@ -133,9 +160,21 @@ export SAVE_GRAD_DIR="${save_grad_dir_parent}/fwd_${last_layer_name}"
 mkdir -p "$SAVE_GRAD_DIR"
 
 for add_noise in $(seq 0 $add_noise_num); do
-    cmd=(
-        "/data3/panyj/anaconda3/envs/llm_venv/bin/torchrun"
-        "--nproc_per_node=${num_ranks}"
+    if [ "$use_accelerate" = false ]; then
+        cmd=(
+            "/data3/panyj/anaconda3/envs/llm_venv/bin/torchrun"
+            "--nproc_per_node=${num_ranks}"
+        )
+    else
+        cmd=(
+            "/data3/panyj/anaconda3/envs/llm_venv/bin/accelerate"
+            "launch"
+            "--config_file=/data3/panyj/llm/QuantFramework/script/deepspeed_config_collect_stats.yaml"
+        )
+    fi
+    cmd+=(
+        # "/data3/panyj/anaconda3/envs/llm_venv/bin/torchrun"
+        # "--nproc_per_node=${num_ranks}"
         "run_clm.py"
         "--model_name_or_path=${model_name_or_path}"
         "--resume_from_checkpoint=${resume_from_checkpoint}"
@@ -145,7 +184,6 @@ for add_noise in $(seq 0 $add_noise_num); do
         "--grouped_dataset_name=${grouped_dataset_name}"
         "--preprocessing_num_workers=32"
         "--do_train"
-        "--do_eval"
         "--dataloader_num_workers=8"
         "--per_device_train_batch_size=${per_device_train_batch_size}"
         "--per_device_eval_batch_size=${per_device_eval_batch_size}"
