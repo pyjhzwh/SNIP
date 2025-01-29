@@ -162,6 +162,12 @@ if __name__ == "__main__":
         default=None,
         help="List of layer types to use fp4_e2m1",
     )
+    parser.add_argument(
+        "--pp",
+        type=int,
+        default=1,
+        help="pipeline parallelism size, only work for best_fpx_configs now (default: 1)",
+    )
 
     # Parse the arguments
     args = parser.parse_args()
@@ -223,17 +229,23 @@ if __name__ == "__main__":
                 bwd_w_err_dict,
                 layer_names,
                 baseline_loss,
+                num_layers,
                 target_efficiency_saving,
+                pp_size=args.pp,
             )
         )
         best_fpx_config["efficiency_saving"] = best_efficiency_saving
         best_fpx_config["estimate_loss_error"] = best_err_overall
+        if args.pp == 1:
+            save_path = os.path.join(save_dir, f"best.pt")
+        else:
+            save_path = os.path.join(save_dir, f"best_pp_{args.pp}.pt")
         torch.save(
             best_fpx_config,
-            os.path.join(save_dir, f"best.pt"),
+            save_path,
         )
         print(
-            f"best     , efficiency_saving: {best_efficiency_saving:.4f}, estimate_error: {best_err_overall:.4f}"
+            f"best     , efficiency_saving: {best_efficiency_saving:.4f}, estimate_error: {best_err_overall:.4f}, pp_size: {args.pp}"
         )
 
         # minimize quant_err given efficiency budget
