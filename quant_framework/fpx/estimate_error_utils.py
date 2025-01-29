@@ -158,7 +158,78 @@ def extract_efficiency_and_loss_from_meta(meta_dict):
     )
 
 
-def knapsack_multi_choice_ILP(v, w, W, time_limit=None):
+def knapsack_multi_choice_ILP(v, w, W, n_groups=1, time_limit=None):
+    if n_groups == 1:
+        return knapsack_multi_choice_ILP_gs_1(v, w, W, time_limit)
+
+    n_items, n_choices = v.shape
+    original_n_items = n_items
+    remainder = n_items % n_groups
+    if remainder != 0:
+        # Calculate the number of fake items needed
+        pad_size = n_groups - remainder
+        # Pad `v` and `w` with zeros for fake items
+        v = np.vstack([v, np.zeros((pad_size, n_choices))])
+        w = np.vstack([w, np.zeros((pad_size, n_choices))])
+        n_items += pad_size
+    num_vars = n_items * n_choices
+    assert (
+        n_items % n_groups == 0
+    ), "Padding failed to make n_items divisible by n_groups"
+    group_size = n_items // n_groups
+
+    c = -v.flatten()  # maximize v requires a negative cost for milp
+
+    # Create A_eq for the equality constraints: sum_j (x_{i,j}) = 1 for all i
+    A_eq = np.zeros((n_items, num_vars))
+    for i in range(n_items):
+        A_eq[i, i * n_choices : (i + 1) * n_choices] = 1
+    b_eq = np.ones(n_items)
+
+    # Create A_ub for the weight constraint: sum_{i,j} (w_{i,j} * x_{i,j}) <= W
+    A_ub_weight = np.zeros((1, num_vars))
+    A_ub_weight[0, :] = w.flatten()
+    b_ub_weight = [np.sum(W)]
+
+    # Partition-specific constraints: sum_{i in partition, j} w[i, j] * x[i, j] <= W_partition
+    A_ub_partition = np.zeros((n_groups, num_vars))
+    b_ub_partition = W
+    for k in range(n_groups):
+        start = k * group_size
+        end = (k + 1) * group_size
+        indices = np.arange(start, end)[:, None] * n_choices + np.arange(n_choices)
+        A_ub_partition[k, indices.flatten()] = w[start:end].flatten()
+    # Combine all inequality constraints
+    A_ub = np.vstack([A_ub_weight, A_ub_partition])
+    b_ub = np.concatenate([b_ub_weight, b_ub_partition])
+
+    # Bounds for variables: x[i, j] in {0, 1}
+    bounds = Bounds(0, 1)
+
+    # Set integrality: x[i, j] are integers
+    integrality = np.ones(num_vars)
+
+    # Solve the MILP
+    res = milp(
+        c=c,
+        integrality=integrality,
+        constraints=[
+            LinearConstraint(A_eq, b_eq, b_eq),  # Equality constraints
+            LinearConstraint(A_ub, -np.inf, b_ub),  # Inequality constraints
+        ],
+        bounds=bounds,
+        options={"time_limit": time_limit},
+    )
+
+    if res.success:
+        x = res.x[: original_n_items * n_choices].reshape((original_n_items, n_choices))
+        weight_optimal = np.dot(A_ub_weight, res.x)[0]
+        return x, weight_optimal, -1 * res.fun  # solution and optimal value of target
+    else:
+        raise RuntimeError("No feasible solution found")
+
+
+def knapsack_multi_choice_ILP_gs_1(v, w, W, time_limit=None):
     """
     max sum_{i,j}(v_{i,j} x_{i,j})
     s.t. sum_{i,k}(w_{i,j} x_{i,j}) <= W
@@ -400,7 +471,9 @@ def get_best_fpx_configs_given_efficiency_budget(
     bwd_w_err_dict: Dict[str, Any],
     layer_names,
     baseline_loss,
+    num_layers,
     efficiency_budget: float = 0.01,
+    pp_size: int = 1,  # pipeline parallelism
 ):
     """
     find the optimal fpx setting that minimize fwd loss_error and bwd_w_err
@@ -414,7 +487,30 @@ def get_best_fpx_configs_given_efficiency_budget(
     ) = extract_efficiency_and_loss_from_meta(fwd_loss_error_meta)
     fpx_configs = bwd_w_err_dict["fpx_configs"]
 
-    target_efficiency = baseline_efficiency * efficiency_budget
+    assert pp_size >= 1 and pp_size <= num_layers, "Invalid pipeline parallelism size"
+    if pp_size > 1:  # in case num_layers is not divisible by pp_size
+        org_baseline_efficiency = baseline_efficiency
+        baseline_efficiency = (
+            baseline_efficiency
+            / num_layers
+            * ((num_layers + pp_size - 1) // pp_size * pp_size)
+        )
+        target_efficiency = []
+        for i in range(pp_size):
+            if i == pp_size - 1:
+                target_efficiency.append(
+                    org_baseline_efficiency
+                    - baseline_efficiency / pp_size * (pp_size - 1)
+                    - baseline_efficiency * efficiency_budget / pp_size
+                )
+            else:
+                target_efficiency.append(
+                    baseline_efficiency * efficiency_budget / pp_size
+                )
+        target_efficiency = np.array(target_efficiency)
+    else:
+        target_efficiency = baseline_efficiency * efficiency_budget
+
     time_limit_mlip = 30.0
     layer_efficiency_saving = np.array(layer_efficiency_saving)
     # normalized loss error by baseline loss
@@ -431,6 +527,7 @@ def get_best_fpx_configs_given_efficiency_budget(
         -layer_err,  # minimize error needs -, since milp maximizes the target
         -layer_efficiency_saving,  # sum_{i,k}(w_{i,j} x_{i,j}) >= W <=> -sum_{i,k}(w_{i,j} x_{i,j}) <= -W
         -target_efficiency,
+        n_groups=pp_size,
         time_limit=time_limit_mlip,
     )
     best_error = -best_error
