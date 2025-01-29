@@ -846,36 +846,36 @@ def main():
             return metric.compute(predictions=preds, references=labels)
 
     # create optimizer ...
-    decay_parameters = get_parameter_names(model, ALL_LAYERNORM_LAYERS)
-    decay_parameters = [name for name in decay_parameters if "bias" not in name]
-    optimizer_grouped_parameters = [
-        {
-            "params": [
-                p
-                for n, p in model.named_parameters()
-                if (n in decay_parameters and p.requires_grad)
-            ],
-            "weight_decay": training_args.weight_decay,
-        },
-        {
-            "params": [
-                p
-                for n, p in model.named_parameters()
-                if (n not in decay_parameters and p.requires_grad)
-            ],
-            "weight_decay": 0.0,
-        },
-    ]
+    # decay_parameters = get_parameter_names(model, ALL_LAYERNORM_LAYERS)
+    # decay_parameters = [name for name in decay_parameters if "bias" not in name]
+    # optimizer_grouped_parameters = [
+    #     {
+    #         "params": [
+    #             p
+    #             for n, p in model.named_parameters()
+    #             if (n in decay_parameters and p.requires_grad)
+    #         ],
+    #         "weight_decay": training_args.weight_decay,
+    #     },
+    #     {
+    #         "params": [
+    #             p
+    #             for n, p in model.named_parameters()
+    #             if (n not in decay_parameters and p.requires_grad)
+    #         ],
+    #         "weight_decay": 0.0,
+    #     },
+    # ]
 
-    optimizer_cls = AdamWCollectStats
-    optimizer_kwargs = {
-        "lr": training_args.learning_rate,
-        "betas": (training_args.adam_beta1, training_args.adam_beta2),
-        "eps": training_args.adam_epsilon,
-        "collect_stats": model_args.collect_optimizer_stats,
-        "loss_error_meta": loss_error_meta,
-    }
-    optimizer = optimizer_cls(optimizer_grouped_parameters, **optimizer_kwargs)
+    # optimizer_cls = AdamWCollectStats
+    # optimizer_kwargs = {
+    #     "lr": training_args.learning_rate,
+    #     "betas": (training_args.adam_beta1, training_args.adam_beta2),
+    #     "eps": training_args.adam_epsilon,
+    #     "collect_stats": model_args.collect_optimizer_stats,
+    #     "loss_error_meta": loss_error_meta,
+    # }
+    # optimizer = optimizer_cls(optimizer_grouped_parameters, **optimizer_kwargs)
 
     # Initialize our Trainer
     trainer = MyTrainer(
@@ -896,12 +896,14 @@ def main():
             if training_args.do_eval and not is_torch_xla_available()
             else None
         ),
-        optimizers=(optimizer, None),
+        # optimizers=(optimizer, None),
         fpx=model_args.fpx,
         enable_additional_bf16_fwd=model_args.enable_additional_bf16_fwd,
         additional_bf16_fwd_every_n_steps=model_args.additional_bf16_fwd_every_n_steps,
         estimate_quant_error=model_args.estimate_quant_error,
         resume_from_checkpoint_wo_optimizer=model_args.resume_from_checkpoint_wo_optimizer,
+        collect_optimizer_stats=model_args.collect_optimizer_stats,
+        loss_error_meta=loss_error_meta,
     )
     trainer.add_callback(
         DumpEstErrorMetaCallback(

@@ -27,6 +27,7 @@ class AdamWCollectStats(AdamW):
         fused: Optional[bool] = None,
         collect_stats: bool = False,
         loss_error_meta: Optional[Dict[str, Any]] = None,
+        shard_optimizer: bool = False,
     ):
         # Initialize the parent class (AdamW)
         super().__init__(
@@ -44,6 +45,7 @@ class AdamWCollectStats(AdamW):
         )
         self.collect_stats = collect_stats
         self.loss_error_meta = loss_error_meta
+        self.shard_optimizer = shard_optimizer
 
     @_use_grad_for_differentiable
     def step(self, closure=None):
@@ -151,6 +153,15 @@ class AdamWCollectStats(AdamW):
                         err_frac
                     ).any(), "err_frac contains NaN values!"
                     total_err_frac.append(err_frac)
-                self.loss_error_meta["wgrad2weight_err_frac"].append(total_err_frac)
+                # gather stats across all ranks
+                if self.shard_optimizer and torch.distributed.is_initialized():
+                    # Perform all_gather only for Zero-1
+                    world_size = torch.distributed.get_world_size()
+                    gathered = [None] * world_size
+                    torch.distributed.all_gather_object(gathered, total_err_frac)
+                    global_err_frac = [t for rank_list in gathered for t in rank_list]
+                else:
+                    global_err_frac = total_err_frac
+                self.loss_error_meta["wgrad2weight_err_frac"].append(global_err_frac)
 
         return loss

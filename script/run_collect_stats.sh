@@ -75,6 +75,7 @@ cmd+=(
     "--bf16_full_eval"
     "--lr_scheduler_type=constant"
     "--learning_rate=${learning_rate}"
+    "--optim=adamw_collect_stats"
     "--weight_decay=1e-1"
     "--adam_beta1=0.9"
     "--adam_beta2=0.95"

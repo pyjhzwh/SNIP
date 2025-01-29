@@ -6,3 +6,9 @@ wandb/
 logs/
 
 *.pyc
+
+# figs
+*.pdf
+*.png
+# tensors
+*.pt
