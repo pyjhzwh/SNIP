@@ -637,7 +637,10 @@ def get_best_fpx_configs_rank_by_key_given_efficiency_budget(
     time_limit_mlip = 30.0
     layer_efficiency_saving = np.array(layer_efficiency_saving)
     layer_err = np.array(
-        [fwd_loss_error_meta[layer_name][rank_by_key] for layer_name in layer_names]
+        [
+            fwd_loss_error_meta[layer_name][rank_by_key].float()
+            for layer_name in layer_names
+        ]
     )
     if not minimize_key:
         layer_err = -layer_err

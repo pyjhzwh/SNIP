@@ -111,7 +111,10 @@ class _FPXLinear(torch.autograd.Function):
                 frob_norm(fwd_quant_error[1], dim=-1),
             ]
             # fwd_relative_quant_error of input and weight
-            loss_error_meta[name]["relative_quant_error"] = [fwd_relative_quant_error[0], fwd_relative_quant_error[1]]
+            loss_error_meta[name]["relative_quant_error"] = [
+                fwd_relative_quant_error[0],
+                fwd_relative_quant_error[1],
+            ]
 
         if add_noise > 0 and name == add_noise_fwd_layer_name:
             # add noise to output to see the impact to loss, and the impact to grad_output of the last layer
@@ -119,7 +122,7 @@ class _FPXLinear(torch.autograd.Function):
             generator.manual_seed(add_noise)
             noise = torch.normal(
                 1,
-                0.002,
+                0.05,
                 generator=generator,
                 size=output.shape,
                 device=output.device,
@@ -206,19 +209,23 @@ class _FPXLinear(torch.autograd.Function):
                 else 0
             )
             os.makedirs(f"{save_grad_dir}/{ctx.add_noise}", exist_ok=True)
-            xgrad_file_path = (
-                f"{save_grad_dir}/{ctx.add_noise}/{ctx.name}.xgrad.r_{rank}.pt"
-            )
-            torch.save(xgrad, xgrad_file_path)
-            wgrad_file_path = (
-                f"{save_grad_dir}/{ctx.add_noise}/{ctx.name}.wgrad.r_{rank}.pt"
-            )
-            torch.save(wgrad, wgrad_file_path)
-            grad_output_file_path = (
-                f"{save_grad_dir}/{ctx.add_noise}/{ctx.name}.ygrad.r_{rank}.pt"
-            )
-            torch.save(grad_output, grad_output_file_path)
-            print(f"### Save {ctx.name} xgrad, wgrad and ygrad")
+            if not (
+                ctx.add_noise_fwd_layer_name is not None
+                and ctx.name != ctx.add_noise_fwd_layer_name
+            ):  # only save the last layer when adding noise to fwd layer
+                xgrad_file_path = (
+                    f"{save_grad_dir}/{ctx.add_noise}/{ctx.name}.xgrad.r_{rank}.pt"
+                )
+                torch.save(xgrad, xgrad_file_path)
+                wgrad_file_path = (
+                    f"{save_grad_dir}/{ctx.add_noise}/{ctx.name}.wgrad.r_{rank}.pt"
+                )
+                torch.save(wgrad, wgrad_file_path)
+                grad_output_file_path = (
+                    f"{save_grad_dir}/{ctx.add_noise}/{ctx.name}.ygrad.r_{rank}.pt"
+                )
+                torch.save(grad_output, grad_output_file_path)
+                print(f"### Save {ctx.name} xgrad, wgrad and ygrad")
 
             # if (
             #     ctx.name == ctx.add_noise_bwd_layer_name
@@ -253,7 +260,9 @@ class _FPXLinear(torch.autograd.Function):
             ctx.loss_error_meta[ctx.name]["bwd_quant_err"] = frob_norm(
                 bwd_quant_error, dim=-1
             )
-            ctx.loss_error_meta[ctx.name]["relative_quant_error"].append(relative_bwd_quant_error)
+            ctx.loss_error_meta[ctx.name]["relative_quant_error"].append(
+                relative_bwd_quant_error
+            )
             ctx.loss_error_meta[ctx.name]["frob_norm"].extend(
                 [
                     frob_norm(grad_output_deoutlier),
