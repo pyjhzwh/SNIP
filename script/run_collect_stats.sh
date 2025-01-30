@@ -38,6 +38,7 @@ learning_rate=$(jq '.learning_rate' "$config_file")
 # since this is just to collect stats, not to train the model
 gradient_checkpointing=$(jq '.gradient_checkpointing' "$config_file")
 resume_from_checkpoint_wo_optimizer=$(jq -r '.resume_from_checkpoint_wo_optimizer // empty' "$config_file")
+save_steps=$(jq '.save_steps' "$config_file")
 
 # Set environment variables
 export CUDA_VISIBLE_DEVICES=$(seq -s, 0 $((num_ranks - 1)))
@@ -84,7 +85,7 @@ cmd+=(
     "--max_steps=${collect_stats_max_steps}"
     "--logging_steps=1"
     "--max_eval_samples=1000"
-    "--save_steps=1000"
+    "--save_steps=${save_steps}"
     "--debug=underflow_overflow"
     "--estimate_quant_error=True"
     "--collect_optimizer_stats=True"
@@ -142,10 +143,9 @@ for add_noise in $(seq 0 $add_noise_num); do
         "--max_steps=${collect_stats_max_steps}"
         "--logging_steps=1"
         "--max_eval_samples=1000"
-        "--save_steps=1000"
+        "--save_steps=${save_steps}"
         "--debug=underflow_overflow"
         "--estimate_quant_error=True"
-        "--collect_optimizer_stats=True"
         "--add_noise=${add_noise}"
         "--add_noise_bwd_layer_name=${last_layer_name}"
         "--save_grad=True"
@@ -200,10 +200,9 @@ for add_noise in $(seq 0 $add_noise_num); do
         "--max_steps=${collect_stats_max_steps}"
         "--logging_steps=1"
         "--max_eval_samples=1000"
-        "--save_steps=1000"
+        "--save_steps=${save_steps}"
         "--debug=underflow_overflow"
         "--estimate_quant_error=True"
-        "--collect_optimizer_stats=True"
         "--add_noise=${add_noise}"
         "--add_noise_fwd_layer_name=${last_layer_name}"
         "--save_grad=True"

@@ -1280,7 +1280,7 @@ class MyTrainer(Trainer):
                 for rank, loss in enumerate(gathered_tr_loss):
                     logs[f"loss_r{rank}"] = round(
                         loss / (self.state.global_step - self._globalstep_last_logged),
-                        4,
+                        6,
                     )
 
             # reset tr_loss to zero
@@ -1301,7 +1301,7 @@ class MyTrainer(Trainer):
                 )
             logs["learning_rate"] = self._get_learning_rate()
             if should_log_additional_bf16_loss:
-                logs["bf16_loss"] = round(bf16_tr_loss_scalar, 4)
+                logs["bf16_loss"] = round(bf16_tr_loss_scalar, 6)
 
             self._total_loss_scalar += tr_loss_scalar
             self._globalstep_last_logged = self.state.global_step
@@ -1321,8 +1321,10 @@ class MyTrainer(Trainer):
 
     @staticmethod
     def get_optimizer_cls_and_kwargs(
-        args: TrainingArguments, model: Optional[PreTrainedModel] = None,
-        collect_optimizer_stats: bool = False, loss_error_meta: Optional[Dict[str, Any]] = None,
+        args: TrainingArguments,
+        model: Optional[PreTrainedModel] = None,
+        collect_optimizer_stats: bool = False,
+        loss_error_meta: Optional[Dict[str, Any]] = None,
         zero_stage: int = 0,
     ) -> Tuple[Any, Any]:
         """
@@ -1355,7 +1357,10 @@ class MyTrainer(Trainer):
 
             optimizer_cls = AdamW
             optimizer_kwargs.update(adam_kwargs)
-        elif args.optim in [OptimizerNames.ADAMW_TORCH, OptimizerNames.ADAMW_TORCH_FUSED]:
+        elif args.optim in [
+            OptimizerNames.ADAMW_TORCH,
+            OptimizerNames.ADAMW_TORCH_FUSED,
+        ]:
             from torch.optim import AdamW
 
             optimizer_cls = AdamW
@@ -1369,7 +1374,9 @@ class MyTrainer(Trainer):
                 optimizer_cls = AdamW
                 optimizer_kwargs.update(adam_kwargs)
             except ImportError:
-                raise ValueError("Trainer failed to import syncfree AdamW from torch_xla.")
+                raise ValueError(
+                    "Trainer failed to import syncfree AdamW from torch_xla."
+                )
         elif args.optim == OptimizerNames.ADAMW_TORCH_NPU_FUSED:
             try:
                 from torch_npu.optim import NpuFusedAdamW
@@ -1385,15 +1392,26 @@ class MyTrainer(Trainer):
                 optimizer_cls = FusedAdam
                 optimizer_kwargs.update(adam_kwargs)
             except ImportError:
-                raise ValueError("Trainer tried to instantiate apex FusedAdam but apex is not installed!")
+                raise ValueError(
+                    "Trainer tried to instantiate apex FusedAdam but apex is not installed!"
+                )
         elif args.optim == OptimizerNames.ADAMW_COLLECT_STATS:
             try:
                 from quant_framework.training.optimizer import AdamWCollectStats
+
                 optimizer_cls = AdamWCollectStats
                 optimizer_kwargs.update(adam_kwargs)
-                optimizer_kwargs.update({"collect_stats": collect_optimizer_stats, "loss_error_meta": loss_error_meta, "shard_optimizer": zero_stage >= 1})
+                optimizer_kwargs.update(
+                    {
+                        "collect_stats": collect_optimizer_stats,
+                        "loss_error_meta": loss_error_meta,
+                        "shard_optimizer": zero_stage >= 1,
+                    }
+                )
             except ImportError:
-                raise ValueError("Trainer tried to instantiate AdamWCollectStats but quant_framework is not installed!")
+                raise ValueError(
+                    "Trainer tried to instantiate AdamWCollectStats but quant_framework is not installed!"
+                )
         elif args.optim in [
             OptimizerNames.ADAMW_BNB,
             OptimizerNames.ADAMW_8BIT,
@@ -1426,7 +1444,9 @@ class MyTrainer(Trainer):
                     optimizer_cls = AdamW
                 elif "lion" in args.optim:
                     optimizer_cls = Lion
-                    additional_optim_kwargs = {"betas": (args.adam_beta1, args.adam_beta2)}
+                    additional_optim_kwargs = {
+                        "betas": (args.adam_beta1, args.adam_beta2)
+                    }
                 elif "rmsprop" in args.optim:
                     optimizer_cls = RMSprop
                     # Above we pass all `adam_kwargs` to the optimizer, here
@@ -1467,7 +1487,9 @@ class MyTrainer(Trainer):
                 optimizer_kwargs.update(additional_optim_kwargs)
                 optimizer_kwargs.update(bnb_kwargs)
             except ImportError:
-                raise ValueError("Trainer tried to instantiate bnb optimizer but `bitsandbytes` is not installed!")
+                raise ValueError(
+                    "Trainer tried to instantiate bnb optimizer but `bitsandbytes` is not installed!"
+                )
             if is_bitsandbytes_available() and version.parse(
                 importlib.metadata.version("bitsandbytes")
             ) < version.parse("0.41.1"):
@@ -1485,11 +1507,18 @@ class MyTrainer(Trainer):
                 # TODO Change dtypes back to M=FP32, Var = BF16, Kahan = False once they can be cast together in torchdistx.
                 optimizer_kwargs.update(
                     {
-                        "use_kahan_summation": strtobool(optim_args.get("use_kahan_summation", "False")),
-                        "momentum_dtype": getattr(torch, optim_args.get("momentum_dtype", "float32")),
-                        "variance_dtype": getattr(torch, optim_args.get("variance_dtype", "float32")),
+                        "use_kahan_summation": strtobool(
+                            optim_args.get("use_kahan_summation", "False")
+                        ),
+                        "momentum_dtype": getattr(
+                            torch, optim_args.get("momentum_dtype", "float32")
+                        ),
+                        "variance_dtype": getattr(
+                            torch, optim_args.get("variance_dtype", "float32")
+                        ),
                         "compensation_buffer_dtype": getattr(
-                            torch, optim_args.get("compensation_buffer_dtype", "bfloat16")
+                            torch,
+                            optim_args.get("compensation_buffer_dtype", "bfloat16"),
                         ),
                     }
                 )
@@ -1518,7 +1547,9 @@ class MyTrainer(Trainer):
 
             is_layerwise = args.optim.lower().endswith("layerwise")
             if is_layerwise and args.parallel_mode == ParallelMode.DISTRIBUTED:
-                raise NotImplementedError("Layer-wise GaLore does not support DDP at this time")
+                raise NotImplementedError(
+                    "Layer-wise GaLore does not support DDP at this time"
+                )
 
             optimizer_mapping = {
                 OptimizerNames.GALORE_ADAMW: GaLoreAdamW,
@@ -1542,7 +1573,9 @@ class MyTrainer(Trainer):
                 )
 
             if model is None:
-                raise ValueError("You need to pass a model in order to correctly initialize a GaLore optimizer.")
+                raise ValueError(
+                    "You need to pass a model in order to correctly initialize a GaLore optimizer."
+                )
 
             logger.warning(
                 "Activated GaLoRE fine-tuning, depending on your model size and hardware, the training might take a while before starting. Please be patient !"
@@ -1580,7 +1613,9 @@ class MyTrainer(Trainer):
                     f"None of the target modules were found! ({args.optim_target_modules}). Please make sure to pass a valid `target_modules`."
                 )
 
-            non_galore_params = [p for n, p in model.named_parameters() if n not in galore_params_names]
+            non_galore_params = [
+                p for n, p in model.named_parameters() if n not in galore_params_names
+            ]
 
             galore_optim_kwargs = {
                 "rank": int(optim_args.pop("rank", 128)),
@@ -1602,15 +1637,21 @@ class MyTrainer(Trainer):
                 # See the original implementation or the nice implementation from @hiyouga
                 # here: https://github.com/hiyouga/LLaMA-Factory/commit/8664262cde3919e10eaecbd66e8c5d356856362e#diff-ebe08ab14496dfb9e06075f0fdd36799ef6d1535cc4dd4715b74c4e3e06fe3ba
                 if args.gradient_accumulation_steps != 1:
-                    raise ValueError("Layerwise GaLoRE optimizer do not support gradient accumulation !")
+                    raise ValueError(
+                        "Layerwise GaLoRE optimizer do not support gradient accumulation !"
+                    )
 
                 optimizer_dict = {}
                 for param in non_galore_params:
                     param_groups = [{"params": [param]}]
-                    optimizer_dict[param] = optimizer_cls(param_groups, **optimizer_kwargs)
+                    optimizer_dict[param] = optimizer_cls(
+                        param_groups, **optimizer_kwargs
+                    )
                 for param in galore_params:
                     param_groups = [{"params": [param], **galore_optim_kwargs}]
-                    optimizer_dict[param] = optimizer_cls(param_groups, **optimizer_kwargs)
+                    optimizer_dict[param] = optimizer_cls(
+                        param_groups, **optimizer_kwargs
+                    )
 
                 def optimizer_hook(param):
                     if param.grad is not None:
@@ -1627,7 +1668,9 @@ class MyTrainer(Trainer):
             optimizer_kwargs.update({"params": param_groups})
 
             if args.optim == OptimizerNames.GALORE_ADAFACTOR:
-                optimizer_kwargs.update({"scale_parameter": False, "relative_step": False})
+                optimizer_kwargs.update(
+                    {"scale_parameter": False, "relative_step": False}
+                )
         elif args.optim in [OptimizerNames.LOMO, OptimizerNames.ADALOMO]:
             if not is_lomo_available():
                 raise ImportError(
@@ -1635,10 +1678,14 @@ class MyTrainer(Trainer):
                     " install it with `pip install lomo-optim`"
                 )
             if not is_accelerate_available("0.30.0"):
-                raise ImportError("You need to have `accelerate>=0.30.0` to be able to use LOMO optimizers")
+                raise ImportError(
+                    "You need to have `accelerate>=0.30.0` to be able to use LOMO optimizers"
+                )
 
             if model is None:
-                raise ValueError("You need to pass a `model` in order to correctly initialize a LOMO optimizer.")
+                raise ValueError(
+                    "You need to pass a `model` in order to correctly initialize a LOMO optimizer."
+                )
 
             from lomo_optim import AdaLomo, Lomo
 
@@ -1650,7 +1697,9 @@ class MyTrainer(Trainer):
             optimizer_kwargs.update({"model": model})
         elif args.optim == OptimizerNames.GROKADAMW:
             if not is_grokadamw_available():
-                raise ValueError("Please install grokadamw with `pip install grokadamw`")
+                raise ValueError(
+                    "Please install grokadamw with `pip install grokadamw`"
+                )
 
             from grokadamw import GrokAdamW
 
@@ -1660,19 +1709,25 @@ class MyTrainer(Trainer):
                     "alpha_init": float(optim_args.get("alpha_init", 0.98)),
                     "lamb": float(optim_args.get("lamb", 2.0)),
                     "gamma": float(optim_args.get("gamma", 0.1)),
-                    "grokking_signal_decay_rate": float(optim_args.get("grokking_signal_decay_rate", 0.1)),
-                    "gradient_clipping": float(optim_args.get("gradient_clipping", 1.0)),
+                    "grokking_signal_decay_rate": float(
+                        optim_args.get("grokking_signal_decay_rate", 0.1)
+                    ),
+                    "gradient_clipping": float(
+                        optim_args.get("gradient_clipping", 1.0)
+                    ),
                 }
             )
         elif args.optim == OptimizerNames.ADAMW_TORCH_4BIT:
-            if not is_torchao_available() or version.parse(importlib.metadata.version("torchao")) < version.parse(
-                "0.4.0"
-            ):
+            if not is_torchao_available() or version.parse(
+                importlib.metadata.version("torchao")
+            ) < version.parse("0.4.0"):
                 raise ImportError(
                     "You need to have `torchao>=0.4.0` in order to use torch 4-bit optimizers."
                     "Install it with `pip install torchao` or follow the instructions here: https://github.com/pytorch/ao"
                 )
-            if version.parse(importlib.metadata.version("torch")) <= version.parse("2.4"):
+            if version.parse(importlib.metadata.version("torch")) <= version.parse(
+                "2.4"
+            ):
                 raise ImportError(
                     "You need to have `torch>2.4` in order to use torch 4-bit optimizers. "
                     "Install it with `pip install --upgrade torch` it is available on pipy. Otherwise, you need to install torch nightly."
@@ -1691,7 +1746,9 @@ class MyTrainer(Trainer):
                     " install it with `pip install schedulefree`"
                 )
             if not is_accelerate_available("0.30.0"):
-                raise ImportError("You need to have `accelerate>=0.30.0` to be able to use schedulefree optimizers")
+                raise ImportError(
+                    "You need to have `accelerate>=0.30.0` to be able to use schedulefree optimizers"
+                )
             from schedulefree import AdamWScheduleFree, SGDScheduleFree
 
             additional_optim_kwargs = {}
@@ -1712,7 +1769,9 @@ class MyTrainer(Trainer):
             )
             optimizer_kwargs.update(additional_optim_kwargs)
         else:
-            raise ValueError(f"Trainer cannot instantiate unsupported optimizer: {args.optim}")
+            raise ValueError(
+                f"Trainer cannot instantiate unsupported optimizer: {args.optim}"
+            )
         return optimizer_cls, optimizer_kwargs
 
     def create_optimizer(self):
@@ -1729,13 +1788,17 @@ class MyTrainer(Trainer):
             optimizer_grouped_parameters = [
                 {
                     "params": [
-                        p for n, p in opt_model.named_parameters() if (n in decay_parameters and p.requires_grad)
+                        p
+                        for n, p in opt_model.named_parameters()
+                        if (n in decay_parameters and p.requires_grad)
                     ],
                     "weight_decay": self.args.weight_decay,
                 },
                 {
                     "params": [
-                        p for n, p in opt_model.named_parameters() if (n not in decay_parameters and p.requires_grad)
+                        p
+                        for n, p in opt_model.named_parameters()
+                        if (n not in decay_parameters and p.requires_grad)
                     ],
                     "weight_decay": 0.0,
                 },
@@ -1744,7 +1807,13 @@ class MyTrainer(Trainer):
             zero_stage = 0
             if self.is_deepspeed_enabled:
                 zero_stage = self.accelerator.state.deepspeed_plugin.hf_ds_config._stage
-            optimizer_cls, optimizer_kwargs = self.get_optimizer_cls_and_kwargs(self.args, opt_model, self.collect_optimizer_stats, self.loss_error_meta, zero_stage)
+            optimizer_cls, optimizer_kwargs = self.get_optimizer_cls_and_kwargs(
+                self.args,
+                opt_model,
+                self.collect_optimizer_stats,
+                self.loss_error_meta,
+                zero_stage,
+            )
 
             # Overwrite `params` in case it's created by `get_optimizer_cls_and_kwargs`
             # e.g. for GaLore optimizer.
@@ -1761,7 +1830,9 @@ class MyTrainer(Trainer):
             if "optimizer_dict" in optimizer_kwargs:
                 optimizer_grouped_parameters = optimizer_kwargs.pop("optimizer_dict")
 
-            self.optimizer = optimizer_cls(optimizer_grouped_parameters, **optimizer_kwargs)
+            self.optimizer = optimizer_cls(
+                optimizer_grouped_parameters, **optimizer_kwargs
+            )
 
             if optimizer_cls.__name__ == "Adam8bit":
                 import bitsandbytes
@@ -1771,9 +1842,15 @@ class MyTrainer(Trainer):
                 skipped = 0
                 for module in opt_model.modules():
                     if isinstance(module, nn.Embedding):
-                        skipped += sum({p.data_ptr(): p.numel() for p in module.parameters()}.values())
+                        skipped += sum(
+                            {
+                                p.data_ptr(): p.numel() for p in module.parameters()
+                            }.values()
+                        )
                         logger.info(f"skipped {module}: {skipped/2**20}M params")
-                        manager.register_module_override(module, "weight", {"optim_bits": 32})
+                        manager.register_module_override(
+                            module, "weight", {"optim_bits": 32}
+                        )
                         logger.debug(f"bitsandbytes: will optimize {module} in fp32")
                 logger.info(f"skipped: {skipped/2**20}M params")
 

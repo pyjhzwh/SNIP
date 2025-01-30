@@ -60,7 +60,7 @@ export WANDB_PROJECT="$wandb_project"
 
 # Check if efficiency_saving is provided
 if [[ -z "$efficiency_saving" && -z "$fp4_layer_ids" && -z "$fp4_layer_types" ]]; then
-    run_name="fp8"
+    run_name="bf16"
     output_dir="${meta_parent_dir_path}/../${run_name}"
 
     # Define the command
@@ -115,8 +115,6 @@ if [[ -z "$efficiency_saving" && -z "$fp4_layer_ids" && -z "$fp4_layer_types" ]]
         "--enable_additional_bf16_fwd=True"
         "--additional_bf16_fwd_every_n_steps=${additional_bf16_fwd_every_n_steps}"
         "--gradient_checkpointing=${gradient_checkpointing}"
-        "--fpx=True"
-        "--fp8_layer=all"
     )
 
     # Run the command
@@ -125,21 +123,43 @@ if [[ -z "$efficiency_saving" && -z "$fp4_layer_ids" && -z "$fp4_layer_types" ]]
 
 elif [[ -n "$efficiency_saving" ]]; then
     # Run fpx experiments for the given efficiency_saving
-    exp_names=("best" "best_quant_err" "best_rel_quant_err")
-    for i in $(seq 0 $((num_random - 1))); do
-        exp_names+=("random_${i}")
-    done
+    # exp_names=("best" "best_quant_err" "best_rel_quant_err")
+    # for i in $(seq 0 $((num_random - 1))); do
+    #     exp_names+=("random_${i}")
+    # done
+    exp_names=("best")
 
     for name in "${exp_names[@]}"; do
         output_dir="${meta_parent_dir_path}/../fpx_${efficiency_saving}_${name}"
 
         # Define the command
-        cmd=(
-            "/data3/panyj/anaconda3/envs/llm_venv/bin/torchrun"
-            "--nproc_per_node=${num_ranks}"
-            "run_clm.py"
+        if [ "$use_accelerate" = false ]; then
+            cmd=(
+                "/data3/panyj/anaconda3/envs/llm_venv/bin/torchrun"
+                "--nproc_per_node=${num_ranks}"
+            )
+        else
+            cmd=(
+                "/data3/panyj/anaconda3/envs/llm_venv/bin/accelerate"
+                "launch"
+                "--config_file=/data3/panyj/llm/QuantFramework/script/deepspeed_config.yaml"
+            )
+        fi
+        cmd+=("run_clm.py"
             "--model_name_or_path=${model_name_or_path}"
-            "--resume_from_checkpoint=${resume_from_checkpoint}"
+        )
+        if [[ -n "$resume_from_checkpoint" ]]; then
+            cmd+=("--resume_from_checkpoint=${resume_from_checkpoint}")
+        fi
+        if [[ -n "$resume_from_checkpoint_wo_optimizer" ]]; then
+            cmd+=("--resume_from_checkpoint_wo_optimizer=${resume_from_checkpoint_wo_optimizer}")
+        fi
+        cmd+=(
+            # "/data3/panyj/anaconda3/envs/llm_venv/bin/torchrun"
+            # "--nproc_per_node=${num_ranks}"
+            # "run_clm.py"
+            # "--model_name_or_path=${model_name_or_path}"
+            # "--resume_from_checkpoint=${resume_from_checkpoint}"
             "--output_dir=${output_dir}"
             "--dataset_name=${dataset_name}"
             "--cache_dir=${cache_dir}"
