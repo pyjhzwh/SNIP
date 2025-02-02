@@ -399,12 +399,13 @@ def get_estimate_error_for_configs(
     total_error = 0
     for k, fpx_config in fpx_configs.items():
         idx = loss_error_meta[k]["fpx_configs"].index(fpx_config)
-        if baseline_loss is not None:
-            total_error += loss_error_meta[k]["fwd_loss_err"][idx] / baseline_loss
+        if baseline_loss is not None and bwd_w_err_dict is not None:
+            cur_error = loss_error_meta[k]["fwd_loss_err"][idx] / baseline_loss + bwd_w_err_dict[k][idx] / len_layers
+        elif bwd_w_err_dict is not None:
+            cur_error = loss_error_meta[k]["fwd_loss_err"][idx] + bwd_w_err_dict[k][idx] / len_layers
         else:
-            total_error += loss_error_meta[k]["fwd_loss_err"][idx]  # fwd loss_err
-        if bwd_w_err_dict is not None:
-            total_error += bwd_w_err_dict[k][idx] / len_layers  # bwd w_err
+            cur_error = loss_error_meta[k]["fwd_loss_err"][idx]
+        total_error += cur_error
 
     return total_error
 
