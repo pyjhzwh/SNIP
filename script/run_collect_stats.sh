@@ -47,14 +47,14 @@ export CUBLAS_WORKSPACE_CONFIG=":4096:8"  # for deterministic runs
 # 1. Get the basic metadata for estimating the proxy quality metric
 if [ "$use_accelerate" = false ]; then
     cmd=(
-        "/data3/panyj/anaconda3/envs/llm_venv/bin/torchrun"
+        "torchrun"
         "--nproc_per_node=${num_ranks}"
     )
 else
     cmd=(
-        "/data3/panyj/anaconda3/envs/llm_venv/bin/accelerate"
+        "accelerate"
         "launch"
-        "--config_file=/data3/panyj/llm/QuantFramework/script/deepspeed_config_collect_stats.yaml"
+        "--config_file=/home/panyj/llm/QuantFramework/script/deepspeed_config_collect_stats.yaml"
     )
 fi
 cmd+=(
@@ -106,14 +106,14 @@ output_tmp="${output_dir}/../tmp"
 for add_noise in $(seq 0 $add_noise_num); do
     if [ "$use_accelerate" = false ]; then
         cmd=(
-            "/data3/panyj/anaconda3/envs/llm_venv/bin/torchrun"
+            "torchrun"
             "--nproc_per_node=${num_ranks}"
         )
     else
         cmd=(
-            "/data3/panyj/anaconda3/envs/llm_venv/bin/accelerate"
+            "accelerate"
             "launch"
-            "--config_file=/data3/panyj/llm/QuantFramework/script/deepspeed_config_collect_stats.yaml"
+            "--config_file=/home/panyj/llm/QuantFramework/script/deepspeed_config_collect_stats.yaml"
         )
     fi
     cmd+=(
@@ -163,14 +163,14 @@ mkdir -p "$SAVE_GRAD_DIR"
 for add_noise in $(seq 0 $add_noise_num); do
     if [ "$use_accelerate" = false ]; then
         cmd=(
-            "/data3/panyj/anaconda3/envs/llm_venv/bin/torchrun"
+            "torchrun"
             "--nproc_per_node=${num_ranks}"
         )
     else
         cmd=(
-            "/data3/panyj/anaconda3/envs/llm_venv/bin/accelerate"
+            "accelerate"
             "launch"
-            "--config_file=/data3/panyj/llm/QuantFramework/script/deepspeed_config_collect_stats.yaml"
+            "--config_file=/home/panyj/llm/QuantFramework/script/deepspeed_config_collect_stats.yaml"
         )
     fi
     cmd+=(
