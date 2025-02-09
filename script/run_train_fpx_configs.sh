@@ -1,6 +1,7 @@
 #!/bin/sh
 
 export CUBLAS_WORKSPACE_CONFIG=:4096:8  # for deterministic
+MASTER_PORT=29501
 
 # Parse arguments
 efficiency_saving=""
@@ -9,8 +10,6 @@ while [[ "$#" -gt 0 ]]; do
     case $1 in
         --config_file) config_file="$2"; shift ;;
         --efficiency_saving) efficiency_saving="$2"; shift ;;
-        --fp4_layer_ids) fp4_layer_ids="$2"; shift ;;
-        --fp4_layer_types) fp4_layer_types="$2"; shift ;;
         --use_accelerate) use_accelerate=true ;;
         *) echo "Unknown parameter passed: $1"; exit 1 ;;
     esac
@@ -59,21 +58,22 @@ export WANDB_PROJECT="$wandb_project"
 # export WANDB_RESUME="allow"
 
 # Check if efficiency_saving is provided
-if [[ -z "$efficiency_saving" && -z "$fp4_layer_ids" && -z "$fp4_layer_types" ]]; then
-    run_name="bf16"
+if [[ -n "$precision" ]]; then
+    run_name=${precision} #"bf16"
     output_dir="${meta_parent_dir_path}/../${run_name}"
 
     # Define the command
     if [ "$use_accelerate" = false ]; then
         cmd=(
-            "/data3/panyj/anaconda3/envs/llm_venv/bin/torchrun"
+            "torchrun"
             "--nproc_per_node=${num_ranks}"
         )
     else
         cmd=(
-            "/data3/panyj/anaconda3/envs/llm_venv/bin/accelerate"
+            "accelerate"
             "launch"
-            "--config_file=/data3/panyj/llm/QuantFramework/script/deepspeed_config.yaml"
+            "--main_process_port=${MASTER_PORT}"
+            "--config_file=/home/panyj/llm/QuantFramework/script/deepspeed_config.yaml"
         )
     fi
     cmd+=("run_clm.py"
@@ -116,6 +116,17 @@ if [[ -z "$efficiency_saving" && -z "$fp4_layer_ids" && -z "$fp4_layer_types" ]]
         "--additional_bf16_fwd_every_n_steps=${additional_bf16_fwd_every_n_steps}"
         "--gradient_checkpointing=${gradient_checkpointing}"
     )
+    if [[ ${precision} == "fp8" ]]; then
+        cmd+=(
+            "--fpx=True"
+            "--fp8_layer=all"
+        )
+    elif [[ ${precision} == "fp4" ]]; then
+        cmd+=(
+            "--fpx=True"
+            "--fp4_layer=all"
+        )
+    fi
 
     # Run the command
     echo "Running training for ${run_name}..."
@@ -123,11 +134,11 @@ if [[ -z "$efficiency_saving" && -z "$fp4_layer_ids" && -z "$fp4_layer_types" ]]
 
 elif [[ -n "$efficiency_saving" ]]; then
     # Run fpx experiments for the given efficiency_saving
-    # exp_names=("best" "best_quant_err" "best_rel_quant_err")
-    # for i in $(seq 0 $((num_random - 1))); do
-    #     exp_names+=("random_${i}")
-    # done
-    exp_names=("best")
+    # exp_names=("best" "best_div_10")
+    exp_names=("best" "best_div_10" "best_quant_err" "best_rel_quant_err")
+    for i in $(seq 0 $((num_random - 1))); do
+        exp_names+=("random_${i}")
+    done
 
     for name in "${exp_names[@]}"; do
         output_dir="${meta_parent_dir_path}/../fpx_${efficiency_saving}_${name}"
@@ -135,14 +146,15 @@ elif [[ -n "$efficiency_saving" ]]; then
         # Define the command
         if [ "$use_accelerate" = false ]; then
             cmd=(
-                "/data3/panyj/anaconda3/envs/llm_venv/bin/torchrun"
+                "torchrun"
                 "--nproc_per_node=${num_ranks}"
             )
         else
             cmd=(
-                "/data3/panyj/anaconda3/envs/llm_venv/bin/accelerate"
+                "accelerate"
                 "launch"
-                "--config_file=/data3/panyj/llm/QuantFramework/script/deepspeed_config.yaml"
+                "--main_process_port=${MASTER_PORT}"
+                "--config_file=/home/panyj/llm/QuantFramework/script/deepspeed_config.yaml"
             )
         fi
         cmd+=("run_clm.py"
