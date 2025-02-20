@@ -10,6 +10,9 @@ while [[ "$#" -gt 0 ]]; do
     case $1 in
         --config_file) config_file="$2"; shift ;;
         --efficiency_saving) efficiency_saving="$2"; shift ;;
+        --fp4_layer_ids) fp4_layer_ids="$2"; shift ;;
+        --fp4_layer_types) fp4_layer_types="$2"; shift ;;
+        --precision) precision="$2"; shift ;;
         --use_accelerate) use_accelerate=true ;;
         *) echo "Unknown parameter passed: $1"; exit 1 ;;
     esac
@@ -134,8 +137,8 @@ if [[ -n "$precision" ]]; then
 
 elif [[ -n "$efficiency_saving" ]]; then
     # Run fpx experiments for the given efficiency_saving
-    # exp_names=("best" "best_div_10")
-    exp_names=("best" "best_div_10" "best_quant_err" "best_rel_quant_err")
+    # exp_names=("best_div_10" "best_quant_err" "best_rel_quant_err")
+    # exp_names=("best" "best_div_10" "best_quant_err" "best_rel_quant_err")
     for i in $(seq 0 $((num_random - 1))); do
         exp_names+=("random_${i}")
     done
