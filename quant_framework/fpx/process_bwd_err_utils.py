@@ -384,17 +384,17 @@ def process_layer(
                             noise_diff_dict[ff_key][r] / noise_diff_dict[key][r]
                         )
                         # becasue of residual connection, there is an exponential factor for ygrads
-                        max_ygrad_factor = 3.0
-                        ff_layer_type_idx = layer_types.index(ff_layer_type)
-                        distance_frac = (
-                            (num_layers - ff_layer_idx) * 2 + ff_layer_type_idx // 4
-                        ) / (num_layers * 2)
-                        ygrad_factor = math.pow(max_ygrad_factor, distance_frac)
+                        # max_ygrad_factor = 3.0
+                        # ff_layer_type_idx = layer_types.index(ff_layer_type)
+                        # distance_frac = (
+                        #     (num_layers - ff_layer_idx) * 2 + ff_layer_type_idx // 4
+                        # ) / (num_layers * 2)
+                        # ygrad_factor = math.pow(max_ygrad_factor, distance_frac)
                         # ff's input error due to quantization of cur_layer
                         ygrad_err_due_to_loss_err = (
                             cur_ygrad_err
                             * ygrad_ff_layer_div_ygrad_cur_layer
-                            * ygrad_factor
+                            #* ygrad_factor
                         )
                         ff_ygrad_err = ygrad_err_due_to_loss_err
                         # the error of wgrad due to ff's ygrad error
@@ -475,17 +475,17 @@ def process_layer(
             cleaned_total_wgrad_error = []
             cleaned_total_w_error = []
             cartesian_product_list = []
-            combined_idx = 0
-            for config_combination in itertools.product(
+            # combined_idx = 0
+            for combined_idx, config_combination in enumerate(itertools.product(
                 *meta_list[r][key]["fpx_configs"]
-            ):
+            )):
                 # make sure all config_combination has the same bits, if not, skip
                 if len(set([config.bits for config in config_combination])) != 1:
                     continue
                 cartesian_product_list.append(config_combination)
                 cleaned_total_wgrad_error.append(total_wgrad_error[combined_idx])
                 cleaned_total_w_error.append(total_w_error[combined_idx])
-                combined_idx += 1
+                # combined_idx += 1
             cleaned_total_wgrad_error = (
                 torch.stack(cleaned_total_wgrad_error, dim=0) / num_ranks
             )
@@ -667,6 +667,12 @@ def process_key(
                 prev_key = f"{prev_layer_idx}.{prev_layer_type}"
                 prev_frob_norm_x_rw = meta_list[r][prev_key]["frob_norm"][0]
                 prev_frob_norm_w = meta_list[r][prev_key]["frob_norm"][1]
+                # max_ygrad_factor = 2.0
+                # prev_layer_type_idx = layer_types.index(prev_layer_type)
+                # distance_frac = (
+                #     (layer_idx - prev_layer_idx) * 2 + prev_layer_type_idx // 4
+                # ) / (num_layers * 2)
+                # ygrad_factor = math.pow(max_ygrad_factor, distance_frac)
                 ygrad_err_due_to_loss_err = (
                     cur_ygrad_err
                     / noise_diff_dict[key][r]
@@ -770,7 +776,7 @@ def process_key(
                     noise_diff_dict[ff_key][r] / noise_diff_dict[key][r]
                 )
                 # becasue of residual connection, there is an exponential factor for ygrads
-                # max_ygrad_factor = 3.0
+                # max_ygrad_factor = 1.0
                 # ff_layer_type_idx = layer_types.index(ff_layer_type)
                 # distance_frac = (
                 #     (num_layers - ff_layer_idx) * 2 + ff_layer_type_idx // 4
@@ -1032,7 +1038,6 @@ def process_bwd_err(
         num_ranks,
         add_noise_num,
     )
-    print(noise_diff_dict)
 
     print("Processing process_loss2ygrad_frac")
     ygrad2loss_frac, baseline_loss = process_loss2ygrad_frac(
