@@ -188,7 +188,7 @@ class _FPXLinear(torch.autograd.Function):
             # add noise to the ygrad of add_noise_layer_name
             noise = torch.normal(
                 1,
-                0.05,
+                0.1,
                 generator=generator,
                 size=grad_output.shape,
                 device=grad_output.device,
