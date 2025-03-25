@@ -29,7 +29,7 @@ torchrun --nproc_per_node 1 run_clm.py \
 2. For the backward weight divergence estimation, we need a few more passes to add noise in the backward pass of the last layer to estimate the Frobenius Norm of some gradients.
 ```bash
 export SAVE_GRAD_DIR=<path-to-save-dumped-gradients>
-add_noise_num=3  # to add noise 3 times randomly
+add_noise_num=1  # to add noise 3 times randomly
 for add_noise in $(seq 0 add_noise_num)
 do
 torchrun --nproc_per_node 1 run_clm.py \
