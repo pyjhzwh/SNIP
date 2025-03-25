@@ -44,6 +44,7 @@ wandb_project=$(jq -r '.wandb_project' "$config_file")
 per_device_train_batch_size=$(jq '.per_device_train_batch_size' "$config_file")
 per_device_eval_batch_size=$(jq '.per_device_eval_batch_size' "$config_file")
 lr_scheduler_type=$(jq -r '.lr_scheduler_type' "$config_file")
+warmup_steps=$(jq '.warmup_steps' "$config_file")
 learning_rate=$(jq '.learning_rate' "$config_file")
 global_batch_size=$(jq '.global_batch_size' "$config_file")
 gradient_accumulation_steps=$((global_batch_size / (per_device_train_batch_size * num_ranks)))
@@ -51,13 +52,14 @@ additional_bf16_fwd_every_n_steps=$(jq '.additional_bf16_fwd_every_n_steps' "$co
 save_steps=$(jq '.save_steps' "$config_file")
 gradient_checkpointing=$(jq '.gradient_checkpointing' "$config_file")
 resume_from_checkpoint_wo_optimizer=$(jq -r '.resume_from_checkpoint_wo_optimizer // empty' "$config_file")
-
+config_name=$(jq -r '.config_name' "$config_file")
+tokenizer_name=$(jq -r '.tokenizer_name' "$config_file")
 
 # Set environment variables
 export CUDA_VISIBLE_DEVICES=$(seq -s, 0 $((num_ranks - 1)))
 export CUBLAS_WORKSPACE_CONFIG=:4096:8  # for deterministic runs
 export WANDB_PROJECT="$wandb_project"
-# export WANDB_RUN_ID=apiqytr9
+# export WANDB_RUN_ID=6q1vtdm7
 # export WANDB_RESUME="allow"
 
 # Check if efficiency_saving is provided
@@ -69,6 +71,7 @@ if [[ -n "$precision" ]]; then
     if [ "$use_accelerate" = false ]; then
         cmd=(
             "torchrun"
+            "--master_port=${MASTER_PORT}"
             "--nproc_per_node=${num_ranks}"
         )
     else
@@ -81,6 +84,8 @@ if [[ -n "$precision" ]]; then
     fi
     cmd+=("run_clm.py"
         "--model_name_or_path=${model_name_or_path}"
+        # "--config_name=${config_name}"
+        # "--tokenizer_name=${tokenizer_name}"
     )
     if [[ -n "$resume_from_checkpoint" ]]; then
         cmd+=("--resume_from_checkpoint=${resume_from_checkpoint}")
@@ -101,6 +106,7 @@ if [[ -n "$precision" ]]; then
         "--bf16"
         "--bf16_full_eval"
         "--lr_scheduler_type=${lr_scheduler_type}"
+        "--warmup_steps=${warmup_steps}"
         "--learning_rate=${learning_rate}"
         "--gradient_accumulation_steps=${gradient_accumulation_steps}"
         "--weight_decay=1e-1"
@@ -137,11 +143,11 @@ if [[ -n "$precision" ]]; then
 
 elif [[ -n "$efficiency_saving" ]]; then
     # Run fpx experiments for the given efficiency_saving
-    # exp_names=("best_div_10" "best_quant_err" "best_rel_quant_err")
+    exp_names=("best") #"best_quant_err" "best_rel_quant_err")
     # exp_names=("best" "best_div_10" "best_quant_err" "best_rel_quant_err")
-    for i in $(seq 0 $((num_random - 1))); do
-        exp_names+=("random_${i}")
-    done
+    # for i in $(seq 0 $((num_random - 1))); do
+    #     exp_names+=("random_${i}")
+    # done
 
     for name in "${exp_names[@]}"; do
         output_dir="${meta_parent_dir_path}/../fpx_${efficiency_saving}_${name}"
@@ -150,6 +156,7 @@ elif [[ -n "$efficiency_saving" ]]; then
         if [ "$use_accelerate" = false ]; then
             cmd=(
                 "torchrun"
+                "--master_port=${MASTER_PORT}"
                 "--nproc_per_node=${num_ranks}"
             )
         else
@@ -162,6 +169,8 @@ elif [[ -n "$efficiency_saving" ]]; then
         fi
         cmd+=("run_clm.py"
             "--model_name_or_path=${model_name_or_path}"
+            # "--config_name=${config_name}"
+            # "--tokenizer_name=${tokenizer_name}"
         )
         if [[ -n "$resume_from_checkpoint" ]]; then
             cmd+=("--resume_from_checkpoint=${resume_from_checkpoint}")
@@ -187,6 +196,7 @@ elif [[ -n "$efficiency_saving" ]]; then
             "--bf16"
             "--bf16_full_eval"
             "--lr_scheduler_type=${lr_scheduler_type}"
+            "--warmup_steps=${warmup_steps}"
             "--learning_rate=${learning_rate}"
             "--gradient_accumulation_steps=${gradient_accumulation_steps}"
             "--weight_decay=1e-1"

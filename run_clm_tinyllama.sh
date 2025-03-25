@@ -1,14 +1,14 @@
 #!/bin/sh
 
-export CUDA_VISIBLE_DEVICES=0
-export WORD_SIZE=1
+export CUDA_VISIBLE_DEVICES=0,1,2,3
+# export WORD_SIZE=1
 export CUBLAS_WORKSPACE_CONFIG=:4096:8  # for deterministic
-export WANDB_PROJECT=tinyllama
+export WANDB_PROJECT=tinyllama_50k
 # # https://github.com/huggingface/transformers/issues/25032 resume wandb
 export WANDB_RESUME="allow"
 # export WANDB_RUN_ID=uktbzxx
 # export WANDB_DISABLED=True
-MASTER_PORT=29502
+# MASTER_PORT=29502
 
 # LOSS_BUDGET=0.03
 # for layer_id in {2..14};
@@ -22,16 +22,15 @@ MASTER_PORT=29502
 # do
 # RUN_NAME=fpx_${LOSS_BUDGET}_${name}_additional_bf16
 RUN_NAME=bf16
-rm -r /data3/panyj/llm_output/tinyllama/${RUN_NAME}
-numactl -a -N 0 -m 0 /data3/panyj/anaconda3/envs/llm_venv/bin/torchrun \
-    --nproc_per_node 1 --master_port ${MASTER_PORT} \
+rm -r ~/turbo_data/llm_output/tinyllama/${RUN_NAME}
+torchrun --nproc_per_node 4 \
     run_clm.py \
-    --model_name_or_path /data6/panyj/dataset/llm/models/tinyLlama/TinyLlama-1.1B-step-50K-105b \
-    --resume_from_checkpoint /data6/panyj/dataset/llm/models/tinyLlama/TinyLlama-1.1B-step-50K-105b \
-    --output_dir /data6/panyj/llm_output/tinyllama/${RUN_NAME} \
-    --dataset_name /data6/panyj/dataset/llm/slim_star \
-    --cache_dir /data6/panyj/dataset/llm \
-    --grouped_dataset_name /data6/panyj/dataset/llm/slim_star \
+    --model_name_or_path  ~/turbo_data/llm/model/tinyllama/TinyLlama-1.1B-step-50K-105b/ \
+    --resume_from_checkpoint  ~/turbo_data/llm/model/tinyllama/TinyLlama-1.1B-step-50K-105b/ \
+    --output_dir ~/turbo_data/llm_output/tinyllama/${RUN_NAME} \
+    --dataset_name ~/turbo_data/llm/dataset/slim_star \
+    --cache_dir /scratch/mahlke_root/mahlke0/panyj/ \
+    --grouped_dataset_name ~/turbo_data/llm/dataset/slim_star \
     --block_size 2048 \
     --preprocessing_num_workers 32 \
     --do_train \
@@ -46,16 +45,16 @@ numactl -a -N 0 -m 0 /data3/panyj/anaconda3/envs/llm_venv/bin/torchrun \
     --weight_decay 1e-1 \
     --adam_beta1 0.9 \
     --adam_beta2 0.95 \
-    --gradient_accumulation_steps 1 \
+    --gradient_accumulation_steps 8 \
     --max_grad_norm 1.0 \
     --trust_remote_code True \
-    --max_steps 50001 \
+    --max_steps 52000 \
     --logging_steps 1 \
     --max_eval_samples 1000 \
     --save_steps 1000 \
     --debug underflow_overflow \
-    --run_name ${RUN_NAME} \
-    --report_to none \
+    --run_name ${RUN_NAME}_gl \
+    --report_to wandb \
     # --fpx True \
     # --fpx_config_file /data3/panyj/llm_output/llama3_1b_est_err_1k/fpx_configs/efficiency_saving/0.65/best.pt \
     # --fpx_config_file /data3/panyj/llm_output/llama3_1b_1k/llama3_1b_1k_est_err/fpx_configs/${LOSS_BUDGET}/${name}.pt \
@@ -67,6 +66,7 @@ numactl -a -N 0 -m 0 /data3/panyj/anaconda3/envs/llm_venv/bin/torchrun \
     # --gradient_accumulation_steps 5 * 8 \
     # --lr_scheduler_kwargs '{"num_warmup_steps": 2000, "min_lr_rate": 0.1}' \
     # --torch_compile True \
+
 # rm -r /data3/panyj/llm_output/llama3_1b_1k_fp8_layers_1001/${RUN_NAME}/checkpoint-1001
 # done
 # done
