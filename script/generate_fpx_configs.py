@@ -18,33 +18,6 @@ from quant_framework.fpx.estimate_error_utils import (
 )
 from quant_framework.fpx.process_bwd_err_utils import process_bwd_err
 
-# # modify the following configs if needed
-# num_layers = 16
-# layer_types = [
-#     "self_attn.q_proj",
-#     "self_attn.k_proj",
-#     "self_attn.v_proj",
-#     "self_attn.o_proj",
-#     "mlp.gate_proj",
-#     "mlp.up_proj",
-#     "mlp.down_proj",
-# ]
-# num_ranks = 1
-# add_noise_num = 3
-# max_grad_norm = 1.0
-# step = 1001
-# save_grad_dir = os.environ.get(
-#     "SAVE_GRAD_DIR", "/data3/panyj/llm_output/stats/gradient"
-# )
-# save_grad_dir_bwd = f"{save_grad_dir}/bwd_15.mlp.down_proj"
-# save_grad_dir_fwd = f"{save_grad_dir}/fwd_15.mlp.down_proj"
-
-# meta_parent_dir_path = "/data3/panyj/llm_output/llama3_1b_1k/est_err_1k_deoutlier"
-# meta_dir_path = f"{meta_parent_dir_path}/loss_error_meta"
-# # get the difference of gradients when adding noise
-# noise_diff_dict_path = f"{save_grad_dir_bwd}/noise_ygrad_diff_dict_0.05.pt"
-# save_w_err_dict_path = f"{meta_dir_path}/w_err_dict.pt"
-
 
 def get_layer_names(num_layers: int, layer_types: List[str]) -> List[str]:
     layer_names = []

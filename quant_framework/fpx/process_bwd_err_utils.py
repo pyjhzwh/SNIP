@@ -394,7 +394,7 @@ def process_layer(
                         ygrad_err_due_to_loss_err = (
                             cur_ygrad_err
                             * ygrad_ff_layer_div_ygrad_cur_layer
-                            #* ygrad_factor
+                            # * ygrad_factor
                         )
                         ff_ygrad_err = ygrad_err_due_to_loss_err
                         # the error of wgrad due to ff's ygrad error
@@ -476,9 +476,9 @@ def process_layer(
             cleaned_total_w_error = []
             cartesian_product_list = []
             # combined_idx = 0
-            for combined_idx, config_combination in enumerate(itertools.product(
-                *meta_list[r][key]["fpx_configs"]
-            )):
+            for combined_idx, config_combination in enumerate(
+                itertools.product(*meta_list[r][key]["fpx_configs"])
+            ):
                 # make sure all config_combination has the same bits, if not, skip
                 if len(set([config.bits for config in config_combination])) != 1:
                     continue
@@ -539,7 +539,6 @@ def process_key(
     preloaded_wgrad_frob_norm,
     preloaded_ygrad_frob_norm_rw,
     preloaded_wgrad_frob_norm_rw,
-    debug=False,
 ):
     layer_idx_str, layer_type = key.split(".", maxsplit=1)
     layer_idx = int(layer_idx_str)
@@ -547,9 +546,6 @@ def process_key(
     total_wgrad_error = 0
     total_w_error = 0
     cur_layer_loss_err = []
-    detailed_w_error = {}
-    detailed_wgrad_error = {}
-    detailed_ygrad_error = {}
 
     x_fpx_configs, w_fpx_configs, ygrad_fpx_configs = meta_list[0][key]["fpx_configs"]
     for x_fpx_config, w_fpx_config, ygrad_fpx_config in itertools.product(
@@ -602,11 +598,7 @@ def process_key(
         )
         cur_ygrad_err = (ygrad_err.pow(2) + cur_ygrad_err_due_to_loss_err.pow(2)).sqrt()
         # print(f"key: {key}, cur_ygrad_err: {cur_ygrad_err}")
-        if debug:
-            if key not in detailed_ygrad_error:
-                detailed_ygrad_error[key] = cur_ygrad_err
-            else:
-                detailed_ygrad_error[key] += cur_ygrad_err
+
         ygrad_baseline_frob_norm = preloaded_ygrad_frob_norm[(key, r)]
         ygrad_baseline_frob_norm_rw = preloaded_ygrad_frob_norm_rw[(key, r)]
         cur_ygrad_err_due_to_loss_err_rw = (
@@ -623,11 +615,6 @@ def process_key(
         )
         cur_wgrad_error = cur_wgrad_error + cur_wgrad_error_due_to_loss_err
         total_wgrad_error = total_wgrad_error + cur_wgrad_error
-        if debug:
-            if key not in detailed_wgrad_error:
-                detailed_wgrad_error[key] = cur_wgrad_error
-            else:
-                detailed_wgrad_error[key] += cur_wgrad_error
         wgrad_baseline_frob_norm = preloaded_wgrad_frob_norm[(key, r)]
         wgrad_baseline_frob_norm_rw = preloaded_wgrad_frob_norm_rw[(key, r)]
         cur_wgrad_error_colwise = (
@@ -644,11 +631,6 @@ def process_key(
             / frob_norm_w  # normalize by the frob_norm of w
         )
         total_w_error = total_w_error + cur_w_error
-        if debug:
-            if key not in detailed_w_error:
-                detailed_w_error[key] = cur_w_error
-            else:
-                detailed_w_error[key] += cur_w_error
         # for previous layers, calculate the error of wgrad due to quantizing current layer's x, w and ygrad
         for prev_layer_idx in range(layer_idx + 1):
             max_layer_type_idx = len(layer_types)
@@ -678,11 +660,6 @@ def process_key(
                     / noise_diff_dict[key][r]
                     * noise_diff_dict[prev_key][r]
                 )
-                if debug:
-                    if prev_key not in detailed_ygrad_error:
-                        detailed_ygrad_error[prev_key] = ygrad_err_due_to_loss_err
-                    else:
-                        detailed_ygrad_error[prev_key] += ygrad_err_due_to_loss_err
                 # ygrad_baseline_file_path = (
                 #     f"{save_grad_dir_bwd}/0/{prev_key}.ygrad.r_{r}.pt"
                 # )
@@ -707,11 +684,6 @@ def process_key(
                 total_wgrad_error = (
                     total_wgrad_error + prev_layer_wgrad_error.detach().cpu()
                 )
-                if debug:
-                    if prev_key not in detailed_wgrad_error:
-                        detailed_wgrad_error[prev_key] = prev_layer_wgrad_error.detach().cpu()
-                    else:
-                        detailed_wgrad_error[prev_key] += prev_layer_wgrad_error.detach().cpu()
                 wgrad_baseline_frob_norm = preloaded_wgrad_frob_norm[(prev_key, r)]
                 wgrad_baseline_frob_norm_rw = preloaded_wgrad_frob_norm_rw[
                     (prev_key, r)
@@ -731,11 +703,6 @@ def process_key(
                     / prev_frob_norm_w  # normalize by the frob_norm of w
                 )
                 total_w_error = total_w_error + prev_layer_w_error
-                if debug:
-                    if prev_key not in detailed_w_error:
-                        detailed_w_error[prev_key] = prev_layer_w_error
-                    else:
-                        detailed_w_error[prev_key] += prev_layer_w_error
 
         # for following layers, we need to consider the error due to quantization in the fwd pass
         # process from last layer to the current layer
@@ -784,14 +751,9 @@ def process_key(
                 # ygrad_factor = math.pow(max_ygrad_factor, distance_frac)
                 # ff's input error due to quantization of cur_layer
                 ygrad_err_due_to_loss_err = (
-                    cur_ygrad_err * ygrad_ff_layer_div_ygrad_cur_layer #* ygrad_factor
+                    cur_ygrad_err * ygrad_ff_layer_div_ygrad_cur_layer  # * ygrad_factor
                 )
                 ff_ygrad_err = ygrad_err_due_to_loss_err
-                if debug:
-                    if ff_key not in detailed_ygrad_error:
-                        detailed_ygrad_error[ff_key] = ff_ygrad_err
-                    else:
-                        detailed_ygrad_error[ff_key] += ff_ygrad_err
                 # the error of wgrad due to ff's ygrad error
                 ygrad_baseline_frob_norm = preloaded_ygrad_frob_norm[(ff_key, r)]
                 ygrad_baseline_frob_norm_rw = preloaded_ygrad_frob_norm_rw[(ff_key, r)]
@@ -814,11 +776,6 @@ def process_key(
                     + ff_layer_wgrad_error_due_to_x.pow(2)
                 )
                 total_wgrad_error = total_wgrad_error + ff_layer_wgrad_error
-                if debug:
-                    if ff_key not in detailed_wgrad_error:
-                        detailed_wgrad_error[ff_key] = ff_layer_wgrad_error
-                    else:
-                        detailed_wgrad_error[ff_key] += ff_layer_wgrad_error
                 wgrad_baseline_frob_norm = preloaded_wgrad_frob_norm[(ff_key, r)]
                 wgrad_baseline_frob_norm_rw = preloaded_wgrad_frob_norm_rw[(ff_key, r)]
                 ff_layer_wgrad_error_colwise = (
@@ -836,11 +793,6 @@ def process_key(
                     / ff_frob_norm_w  # normalize by the frob_norm of w
                 )
                 total_w_error = total_w_error + ff_w_error
-                if debug:
-                    if ff_key not in detailed_w_error:
-                        detailed_w_error[ff_key] = ff_w_error
-                    else:
-                        detailed_w_error[ff_key] += ff_w_error
     assert not torch.isnan(
         total_wgrad_error
     ).any(), "total_wgrad_error contains NaN values!"
@@ -863,7 +815,9 @@ def process_key(
     cleaned_total_wgrad_error = []
     cleaned_total_w_error = []
     cartesian_product_list = []
-    for combined_idx, config_combination in enumerate(itertools.product(*meta_list[r][key]["fpx_configs"])):
+    for combined_idx, config_combination in enumerate(
+        itertools.product(*meta_list[r][key]["fpx_configs"])
+    ):
         # make sure all config_combination has the same bits, if not, skip
         if len(set([config.bits for config in config_combination])) != 1:
             continue
@@ -874,46 +828,6 @@ def process_key(
         torch.stack(cleaned_total_wgrad_error, dim=0) / num_ranks
     )
     cleaned_total_w_error = torch.stack(cleaned_total_w_error, dim=0) / num_ranks
-    
-    if debug:
-        for k in detailed_w_error.keys():
-            cleaned_detail_w_error = []
-            cleaned_detail_wgrad_error = []
-            cleaned_detail_ygrad_error = []
-            detailed_w_error[k] = (
-                detailed_w_error[k]
-                + torch.zeros(
-                    (len(x_fpx_configs), len(w_fpx_configs), len(ygrad_fpx_configs)),
-                    device="cpu",
-                )
-            ).flatten()
-            detailed_wgrad_error[k] = (
-                detailed_wgrad_error[k]
-                + torch.zeros(
-                    (len(x_fpx_configs), len(w_fpx_configs), len(ygrad_fpx_configs)),
-                    device="cpu",
-                )
-            ).flatten()
-            detailed_ygrad_error[k] = (
-                detailed_ygrad_error[k]
-                + torch.zeros(
-                    (len(x_fpx_configs), len(w_fpx_configs), len(ygrad_fpx_configs)),
-                    device="cpu",
-                )
-            ).flatten()
-            combined_idx = 0
-            for combined_idx, config_combination in enumerate(itertools.product(*meta_list[r][key]["fpx_configs"])):
-                # make sure all config_combination has the same bits, if not, skip
-                if len(set([config.bits for config in config_combination])) != 1:
-                    continue
-                cleaned_detail_w_error.append(detailed_w_error[k][combined_idx])
-                cleaned_detail_wgrad_error.append(detailed_wgrad_error[k][combined_idx])
-                cleaned_detail_ygrad_error.append(detailed_ygrad_error[k][combined_idx])
-            detailed_w_error[k] = torch.tensor(cleaned_detail_w_error) / num_ranks
-            detailed_wgrad_error[k] = torch.tensor(cleaned_detail_wgrad_error) / num_ranks
-            detailed_ygrad_error[k] = torch.tensor(cleaned_detail_ygrad_error) / num_ranks
-        return cleaned_total_wgrad_error, cleaned_total_w_error, cartesian_product_list, detailed_w_error, detailed_wgrad_error, detailed_ygrad_error
-
 
     return cleaned_total_wgrad_error, cleaned_total_w_error, cartesian_product_list
 
@@ -928,7 +842,6 @@ def process_layer_fast(
     num_ranks,
     num_layers,
     clip_coef,
-    debug=False,
 ):
     all_keys = [
         f"{layer_idx}.{layer_type}"
@@ -962,7 +875,6 @@ def process_layer_fast(
             preloaded_wgrad_frob_norm=preloaded_wgrad_frob_norm,
             preloaded_ygrad_frob_norm_rw=preloaded_ygrad_frob_norm_rw,
             preloaded_wgrad_frob_norm_rw=preloaded_wgrad_frob_norm_rw,
-            debug=debug,
         )
     # exit()
 
@@ -970,31 +882,13 @@ def process_layer_fast(
     total_wgrad_error_dict = {}
     total_w_error_dict = {}
     total_cartesian_product_list = []
-    if debug:
-        detailed_w_error_dict = {}
-        detailed_wgrad_error_dict = {}
-        detailed_ygrad_error_dict = {}
-        for key, (total_wgrad_error, total_w_error, cartesian_product_list, detailed_w_error, detailed_wgrad_error, detailed_ygrad_error) in zip(
-            all_keys, results
-        ):
-            total_wgrad_error_dict[key] = total_wgrad_error
-            total_w_error_dict[key] = total_w_error
-            total_cartesian_product_list = cartesian_product_list
-            detailed_w_error_dict[key] = detailed_w_error
-            detailed_wgrad_error_dict[key] = detailed_wgrad_error
-            detailed_ygrad_error_dict[key] = detailed_ygrad_error
 
-        torch.save(detailed_wgrad_error_dict, "/home/panyj/llm/QuantFramework/analysis/stats/est_detailed_wgrad_error_dict.pt")
-        torch.save(detailed_ygrad_error_dict, "/home/panyj/llm/QuantFramework/analysis/stats/est_detailed_ygrad_error_dict.pt")
-        torch.save(detailed_w_error_dict, "/home/panyj/llm/QuantFramework/analysis/stats/est_detailed_w_error_dict.pt")
-        
-    else:
-        for key, (total_wgrad_error, total_w_error, cartesian_product_list) in zip(
-            all_keys, results
-        ):
-            total_wgrad_error_dict[key] = total_wgrad_error
-            total_w_error_dict[key] = total_w_error
-            total_cartesian_product_list = cartesian_product_list
+    for key, (total_wgrad_error, total_w_error, cartesian_product_list) in zip(
+        all_keys, results
+    ):
+        total_wgrad_error_dict[key] = total_wgrad_error
+        total_w_error_dict[key] = total_w_error
+        total_cartesian_product_list = cartesian_product_list
 
     return total_wgrad_error_dict, total_w_error_dict, total_cartesian_product_list
 

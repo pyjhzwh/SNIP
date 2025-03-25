@@ -79,7 +79,7 @@ if [[ -n "$precision" ]]; then
             "accelerate"
             "launch"
             "--main_process_port=${MASTER_PORT}"
-            "--config_file=/home/panyj/llm/QuantFramework/script/deepspeed_config.yaml"
+            "--config_file=deepspeed_config.yaml"
         )
     fi
     cmd+=("run_clm.py"
@@ -164,7 +164,7 @@ elif [[ -n "$efficiency_saving" ]]; then
                 "accelerate"
                 "launch"
                 "--main_process_port=${MASTER_PORT}"
-                "--config_file=/home/panyj/llm/QuantFramework/script/deepspeed_config.yaml"
+                "--config_file=deepspeed_config.yaml"
             )
         fi
         cmd+=("run_clm.py"
@@ -179,11 +179,6 @@ elif [[ -n "$efficiency_saving" ]]; then
             cmd+=("--resume_from_checkpoint_wo_optimizer=${resume_from_checkpoint_wo_optimizer}")
         fi
         cmd+=(
-            # "/data3/panyj/anaconda3/envs/llm_venv/bin/torchrun"
-            # "--nproc_per_node=${num_ranks}"
-            # "run_clm.py"
-            # "--model_name_or_path=${model_name_or_path}"
-            # "--resume_from_checkpoint=${resume_from_checkpoint}"
             "--output_dir=${output_dir}"
             "--dataset_name=${dataset_name}"
             "--cache_dir=${cache_dir}"
@@ -225,7 +220,7 @@ elif [[ -n "$fp4_layer_ids" ]]; then
     output_dir="${meta_parent_dir_path}/../layer_ids_${fp4_layer_ids}"
     # Define the command
     cmd=(
-        "/data3/panyj/anaconda3/envs/llm_venv/bin/torchrun"
+        "torchrun"
         "--nproc_per_node=${num_ranks}"
         "run_clm.py"
         "--model_name_or_path=${model_name_or_path}"
@@ -269,7 +264,7 @@ elif [[ -n "$fp4_layer_ids" ]]; then
 elif [[ -n "$fp4_layer_types" ]]; then
     output_dir="${meta_parent_dir_path}/../layer_types_${fp4_layer_types}"
     cmd=(
-        "/data3/panyj/anaconda3/envs/llm_venv/bin/torchrun"
+        "torchrun"
         "--nproc_per_node=${num_ranks}"
         "run_clm.py"
         "--model_name_or_path=${model_name_or_path}"

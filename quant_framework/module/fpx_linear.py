@@ -16,9 +16,7 @@ from quant_framework.fpx.estimate_error_utils import (
 )
 from quant_framework.module.base import FPXBaseModule
 
-save_grad_dir = os.environ.get(
-    "SAVE_GRAD_DIR", "/data3/panyj/llm_output/stats/gradient"
-)
+save_grad_dir = os.environ.get("SAVE_GRAD_DIR", "./gradient")
 
 
 class _FPXLinear(torch.autograd.Function):

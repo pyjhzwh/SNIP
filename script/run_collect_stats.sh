@@ -58,12 +58,10 @@ else
         "accelerate"
         "launch"
         "--main_process_port=${MASTER_PORT}"
-        "--config_file=/home/panyj/llm/QuantFramework/script/deepspeed_config_collect_stats.yaml"
+        "--config_file=deepspeed_config_collect_stats.yaml"
     )
 fi
 cmd+=(
-    # "/data3/panyj/anaconda3/envs/llm_venv/bin/torchrun"
-    # "--nproc_per_node=${num_ranks}"
     "run_clm.py"
     "--model_name_or_path=${model_name_or_path}"
     "--resume_from_checkpoint=${resume_from_checkpoint}"
@@ -119,12 +117,10 @@ for add_noise in $(seq 0 $add_noise_num); do
             "accelerate"
             "launch"
             "--main_process_port=${MASTER_PORT}"
-            "--config_file=/home/panyj/llm/QuantFramework/script/deepspeed_config_collect_stats.yaml"
+            "--config_file=deepspeed_config_collect_stats.yaml"
         )
     fi
     cmd+=(
-        # "/data3/panyj/anaconda3/envs/llm_venv/bin/torchrun"
-        # "--nproc_per_node=${num_ranks}"
         "run_clm.py"
         "--model_name_or_path=${model_name_or_path}"
         "--resume_from_checkpoint=${resume_from_checkpoint}"
@@ -178,12 +174,10 @@ for add_noise in $(seq 0 $add_noise_num); do
             "accelerate"
             "launch"
             "--main_process_port=${MASTER_PORT}"
-            "--config_file=/home/panyj/llm/QuantFramework/script/deepspeed_config_collect_stats.yaml"
+            "--config_file=deepspeed_config_collect_stats.yaml"
         )
     fi
     cmd+=(
-        # "/data3/panyj/anaconda3/envs/llm_venv/bin/torchrun"
-        # "--nproc_per_node=${num_ranks}"
         "run_clm.py"
         "--model_name_or_path=${model_name_or_path}"
         "--resume_from_checkpoint=${resume_from_checkpoint}"

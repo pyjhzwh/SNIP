@@ -104,7 +104,6 @@ def estimate_matmul_efficiency(M: int, N: int, K: int, num_bits=8):
     precision_frac = num_bits / 8  # Note: we use fp8 as the efficiency baseline
     matmul_latency = matmul_flops * precision_frac
     cast_overhead = 0
-    # TODO (panyj): cast overhead fraction compared to matmul
     # if num_bits < 16:
     #     cast_overhead = (M * K + N * K) * 0.03 * (1 + precision_frac)
     return matmul_latency + cast_overhead
@@ -400,9 +399,15 @@ def get_estimate_error_for_configs(
     for k, fpx_config in fpx_configs.items():
         idx = loss_error_meta[k]["fpx_configs"].index(fpx_config)
         if baseline_loss is not None and bwd_w_err_dict is not None:
-            cur_error = loss_error_meta[k]["fwd_loss_err"][idx] / baseline_loss + bwd_w_err_dict[k][idx] / len_layers
+            cur_error = (
+                loss_error_meta[k]["fwd_loss_err"][idx] / baseline_loss
+                + bwd_w_err_dict[k][idx] / len_layers
+            )
         elif bwd_w_err_dict is not None:
-            cur_error = loss_error_meta[k]["fwd_loss_err"][idx] + bwd_w_err_dict[k][idx] / len_layers
+            cur_error = (
+                loss_error_meta[k]["fwd_loss_err"][idx]
+                + bwd_w_err_dict[k][idx] / len_layers
+            )
         else:
             cur_error = loss_error_meta[k]["fwd_loss_err"][idx]
         total_error += cur_error
