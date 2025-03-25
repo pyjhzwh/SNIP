@@ -99,124 +99,124 @@ cmd+=(
 echo "Running command for basic metadata..."
 "${cmd[@]}"
 
-# # Compute the last layer name
-# last_layer_name=$((num_layers - 1)).${layer_types}
+# Compute the last layer name
+last_layer_name=$((num_layers - 1)).${layer_types}
 
-# # 2. Add noise to the last layer in the backward pass
-# export SAVE_GRAD_DIR="${save_grad_dir_parent}/bwd_${last_layer_name}"
-# mkdir -p "$SAVE_GRAD_DIR"
+# 2. Add noise to the last layer in the backward pass
+export SAVE_GRAD_DIR="${save_grad_dir_parent}/bwd_${last_layer_name}"
+mkdir -p "$SAVE_GRAD_DIR"
 
-# output_tmp="${output_dir}/../tmp"
-# for add_noise in $(seq 0 $add_noise_num); do
-#     if [ "$use_accelerate" = false ]; then
-#         cmd=(
-#             "torchrun"
-#             "--master_port=${MASTER_PORT}"
-#             "--nproc_per_node=${num_ranks}"
-#         )
-#     else
-#         cmd=(
-#             "accelerate"
-#             "launch"
-#             "--main_process_port=${MASTER_PORT}"
-#             "--config_file=/home/panyj/llm/QuantFramework/script/deepspeed_config_collect_stats.yaml"
-#         )
-#     fi
-#     cmd+=(
-#         # "/data3/panyj/anaconda3/envs/llm_venv/bin/torchrun"
-#         # "--nproc_per_node=${num_ranks}"
-#         "run_clm.py"
-#         "--model_name_or_path=${model_name_or_path}"
-#         "--resume_from_checkpoint=${resume_from_checkpoint}"
-#         "--output_dir=${output_tmp}"
-#         "--dataset_name=${dataset_name}"
-#         "--cache_dir=${cache_dir}"
-#         "--grouped_dataset_name=${grouped_dataset_name}"
-#         "--preprocessing_num_workers=32"
-#         "--do_train"
-#         "--dataloader_num_workers=8"
-#         "--per_device_train_batch_size=${per_device_train_batch_size}"
-#         "--per_device_eval_batch_size=${per_device_eval_batch_size}"
-#         "--bf16"
-#         "--bf16_full_eval"
-#         "--lr_scheduler_type=constant"
-#         "--learning_rate=0"
-#         "--weight_decay=1e-1"
-#         "--adam_beta1=0.9"
-#         "--adam_beta2=0.95"
-#         "--max_grad_norm=1.0"
-#         "--trust_remote_code=True"
-#         "--max_steps=${collect_stats_max_steps}"
-#         "--logging_steps=1"
-#         "--max_eval_samples=1000"
-#         "--save_steps=${save_steps}"
-#         "--debug=underflow_overflow"
-#         "--estimate_quant_error=True"
-#         "--add_noise=${add_noise}"
-#         "--add_noise_bwd_layer_name=${last_layer_name}"
-#         "--save_grad=True"
-#         "--report_to=none"
-#     )
-#     echo "Running command for add_noise=${add_noise}..."
-#     "${cmd[@]}"
-#     rm -rf "$output_tmp"
-# done
+output_tmp="${output_dir}/../tmp"
+for add_noise in $(seq 0 $add_noise_num); do
+    if [ "$use_accelerate" = false ]; then
+        cmd=(
+            "torchrun"
+            "--master_port=${MASTER_PORT}"
+            "--nproc_per_node=${num_ranks}"
+        )
+    else
+        cmd=(
+            "accelerate"
+            "launch"
+            "--main_process_port=${MASTER_PORT}"
+            "--config_file=/home/panyj/llm/QuantFramework/script/deepspeed_config_collect_stats.yaml"
+        )
+    fi
+    cmd+=(
+        # "/data3/panyj/anaconda3/envs/llm_venv/bin/torchrun"
+        # "--nproc_per_node=${num_ranks}"
+        "run_clm.py"
+        "--model_name_or_path=${model_name_or_path}"
+        "--resume_from_checkpoint=${resume_from_checkpoint}"
+        "--output_dir=${output_tmp}"
+        "--dataset_name=${dataset_name}"
+        "--cache_dir=${cache_dir}"
+        "--grouped_dataset_name=${grouped_dataset_name}"
+        "--preprocessing_num_workers=32"
+        "--do_train"
+        "--dataloader_num_workers=8"
+        "--per_device_train_batch_size=${per_device_train_batch_size}"
+        "--per_device_eval_batch_size=${per_device_eval_batch_size}"
+        "--bf16"
+        "--bf16_full_eval"
+        "--lr_scheduler_type=constant"
+        "--learning_rate=0"
+        "--weight_decay=1e-1"
+        "--adam_beta1=0.9"
+        "--adam_beta2=0.95"
+        "--max_grad_norm=1.0"
+        "--trust_remote_code=True"
+        "--max_steps=${collect_stats_max_steps}"
+        "--logging_steps=1"
+        "--max_eval_samples=1000"
+        "--save_steps=${save_steps}"
+        "--debug=underflow_overflow"
+        "--estimate_quant_error=True"
+        "--add_noise=${add_noise}"
+        "--add_noise_bwd_layer_name=${last_layer_name}"
+        "--save_grad=True"
+        "--report_to=none"
+    )
+    echo "Running command for add_noise=${add_noise}..."
+    "${cmd[@]}"
+    rm -rf "$output_tmp"
+done
 
-# # 3. Add noise to the last layer in the forward pass
-# export SAVE_GRAD_DIR="${save_grad_dir_parent}/fwd_${last_layer_name}"
-# mkdir -p "$SAVE_GRAD_DIR"
+# 3. Add noise to the last layer in the forward pass
+export SAVE_GRAD_DIR="${save_grad_dir_parent}/fwd_${last_layer_name}"
+mkdir -p "$SAVE_GRAD_DIR"
 
-# for add_noise in $(seq 0 $add_noise_num); do
-#     if [ "$use_accelerate" = false ]; then
-#         cmd=(
-#             "torchrun"
-#             "--master_port=${MASTER_PORT}"
-#             "--nproc_per_node=${num_ranks}"
-#         )
-#     else
-#         cmd=(
-#             "accelerate"
-#             "launch"
-#             "--main_process_port=${MASTER_PORT}"
-#             "--config_file=/home/panyj/llm/QuantFramework/script/deepspeed_config_collect_stats.yaml"
-#         )
-#     fi
-#     cmd+=(
-#         # "/data3/panyj/anaconda3/envs/llm_venv/bin/torchrun"
-#         # "--nproc_per_node=${num_ranks}"
-#         "run_clm.py"
-#         "--model_name_or_path=${model_name_or_path}"
-#         "--resume_from_checkpoint=${resume_from_checkpoint}"
-#         "--output_dir=${output_tmp}"
-#         "--dataset_name=${dataset_name}"
-#         "--cache_dir=${cache_dir}"
-#         "--grouped_dataset_name=${grouped_dataset_name}"
-#         "--preprocessing_num_workers=32"
-#         "--do_train"
-#         "--dataloader_num_workers=8"
-#         "--per_device_train_batch_size=${per_device_train_batch_size}"
-#         "--per_device_eval_batch_size=${per_device_eval_batch_size}"
-#         "--bf16"
-#         "--bf16_full_eval"
-#         "--lr_scheduler_type=constant"
-#         "--learning_rate=0"
-#         "--weight_decay=1e-1"
-#         "--adam_beta1=0.9"
-#         "--adam_beta2=0.95"
-#         "--max_grad_norm=1.0"
-#         "--trust_remote_code=True"
-#         "--max_steps=${collect_stats_max_steps}"
-#         "--logging_steps=1"
-#         "--max_eval_samples=1000"
-#         "--save_steps=${save_steps}"
-#         "--debug=underflow_overflow"
-#         "--estimate_quant_error=True"
-#         "--add_noise=${add_noise}"
-#         "--add_noise_fwd_layer_name=${last_layer_name}"
-#         "--save_grad=True"
-#         "--report_to=none"
-#     )
-#     echo "Running command for add_noise=${add_noise}..."
-#     "${cmd[@]}"
-#     rm -rf "$output_tmp"
-# done
+for add_noise in $(seq 0 $add_noise_num); do
+    if [ "$use_accelerate" = false ]; then
+        cmd=(
+            "torchrun"
+            "--master_port=${MASTER_PORT}"
+            "--nproc_per_node=${num_ranks}"
+        )
+    else
+        cmd=(
+            "accelerate"
+            "launch"
+            "--main_process_port=${MASTER_PORT}"
+            "--config_file=/home/panyj/llm/QuantFramework/script/deepspeed_config_collect_stats.yaml"
+        )
+    fi
+    cmd+=(
+        # "/data3/panyj/anaconda3/envs/llm_venv/bin/torchrun"
+        # "--nproc_per_node=${num_ranks}"
+        "run_clm.py"
+        "--model_name_or_path=${model_name_or_path}"
+        "--resume_from_checkpoint=${resume_from_checkpoint}"
+        "--output_dir=${output_tmp}"
+        "--dataset_name=${dataset_name}"
+        "--cache_dir=${cache_dir}"
+        "--grouped_dataset_name=${grouped_dataset_name}"
+        "--preprocessing_num_workers=32"
+        "--do_train"
+        "--dataloader_num_workers=8"
+        "--per_device_train_batch_size=${per_device_train_batch_size}"
+        "--per_device_eval_batch_size=${per_device_eval_batch_size}"
+        "--bf16"
+        "--bf16_full_eval"
+        "--lr_scheduler_type=constant"
+        "--learning_rate=0"
+        "--weight_decay=1e-1"
+        "--adam_beta1=0.9"
+        "--adam_beta2=0.95"
+        "--max_grad_norm=1.0"
+        "--trust_remote_code=True"
+        "--max_steps=${collect_stats_max_steps}"
+        "--logging_steps=1"
+        "--max_eval_samples=1000"
+        "--save_steps=${save_steps}"
+        "--debug=underflow_overflow"
+        "--estimate_quant_error=True"
+        "--add_noise=${add_noise}"
+        "--add_noise_fwd_layer_name=${last_layer_name}"
+        "--save_grad=True"
+        "--report_to=none"
+    )
+    echo "Running command for add_noise=${add_noise}..."
+    "${cmd[@]}"
+    rm -rf "$output_tmp"
+done
