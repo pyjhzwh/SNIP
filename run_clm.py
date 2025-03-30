@@ -1005,7 +1005,7 @@ def main():
     if model_args.save_grad and torch.distributed.get_rank() == 0:
         # cpy the trainer_state.json to the SAVE_GRAD_DIR
         save_grad_dir = os.environ.get(
-            "SAVE_GRAD_DIR", "/data3/panyj/llm_output/stats/gradient"
+            "SAVE_GRAD_DIR", "./gradient"
         )
         # cpy training_args.output_dir/trainer_state.json to save_grad_dir
         os.makedirs(save_grad_dir, exist_ok=True)
