@@ -258,7 +258,7 @@ elif [[ -n "$fp4_layer_ids" ]]; then
     )
 
     # Run the command
-    echo "Running training for layer_ids_${layer_ids}..."
+    echo "Running training for layer_ids_${fp4_layer_ids}..."
     "${cmd[@]}"
 
 elif [[ -n "$fp4_layer_types" ]]; then
