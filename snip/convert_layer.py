@@ -2,8 +2,8 @@ import torch
 from torch import nn
 import transformers
 from transformers import GPT2LMHeadModel, LlamaForCausalLM
-from quant_framework.fpx.fpx_config import FPXConfig, QGran
-from quant_framework.module.fpx_linear import FPXLinear
+from snip.fpx.fpx_config import FPXConfig, QGran
+from snip.module.fpx_linear import FPXLinear
 
 
 # https://discuss.pytorch.org/t/replacing-convs-modules-with-custom-convs-then-notimplementederror/17736

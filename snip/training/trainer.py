@@ -21,7 +21,7 @@ import warnings
 from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Tuple, Union
-from quant_framework.convert_layer import (
+from snip.convert_layer import (
     set_layer_fpx_False,
     set_layer_fpx_True,
 )
@@ -1397,7 +1397,7 @@ class MyTrainer(Trainer):
                 )
         elif args.optim == OptimizerNames.ADAMW_COLLECT_STATS:
             try:
-                from quant_framework.training.optimizer import AdamWCollectStats
+                from snip.training.optimizer import AdamWCollectStats
 
                 optimizer_cls = AdamWCollectStats
                 optimizer_kwargs.update(adam_kwargs)
@@ -1410,7 +1410,7 @@ class MyTrainer(Trainer):
                 )
             except ImportError:
                 raise ValueError(
-                    "Trainer tried to instantiate AdamWCollectStats but quant_framework is not installed!"
+                    "Trainer tried to instantiate AdamWCollectStats but snip is not installed!"
                 )
         elif args.optim in [
             OptimizerNames.ADAMW_BNB,

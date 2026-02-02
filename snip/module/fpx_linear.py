@@ -2,19 +2,19 @@ import math
 import os
 import torch
 from typing import List, Tuple, Union, Optional, Dict, Any
-from quant_framework.module.utils import cast_if_needed, clear_tensor_data
-from quant_framework.fpx.fpx_config import (
+from snip.module.utils import cast_if_needed, clear_tensor_data
+from snip.fpx.fpx_config import (
     FPXConfig,
     prepare_fpx_configs,
 )
-from quant_framework.fpx.fpx_fake_quantization import cast_to_fpx_repre_dynamic_scale
-from quant_framework.fpx.estimate_error_utils import (
+from snip.fpx.fpx_fake_quantization import cast_to_fpx_repre_dynamic_scale
+from snip.fpx.estimate_error_utils import (
     frob_norm,
     get_quant_error,
     get_estimate_error,
     deoutlier,
 )
-from quant_framework.module.base import FPXBaseModule
+from snip.module.base import FPXBaseModule
 
 save_grad_dir = os.environ.get("SAVE_GRAD_DIR", "./gradient")
 

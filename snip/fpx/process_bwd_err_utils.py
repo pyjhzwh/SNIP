@@ -9,7 +9,7 @@ from tqdm import tqdm
 # add parent directory to path
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from quant_framework.fpx.estimate_error_utils import frob_norm
+from snip.fpx.estimate_error_utils import frob_norm
 
 
 def process_noise_diff_dict(

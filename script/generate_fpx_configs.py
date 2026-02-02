@@ -9,14 +9,14 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from typing import Any, Dict, List
 
 import torch
-from quant_framework.fpx.estimate_error_utils import (
+from snip.fpx.estimate_error_utils import (
     get_combined_fpx_configs_and_err,
     get_best_fpx_configs_given_efficiency_budget,
     get_random_fpx_configs,
     get_best_fpx_configs_rank_by_key_given_efficiency_budget,
     fpx_configs_ids_or_types,
 )
-from quant_framework.fpx.process_bwd_err_utils import process_bwd_err
+from snip.fpx.process_bwd_err_utils import process_bwd_err
 
 
 def get_layer_names(num_layers: int, layer_types: List[str]) -> List[str]:

@@ -1,8 +1,8 @@
 import math
 import torch
 from typing import List, Optional, Union, Dict, Any
-from quant_framework.fpx.fpx_config import FPXConfig, QGran
-from quant_framework.fpx.fpx_fake_quantization import cast_to_fpx_repre_dynamic_scale
+from snip.fpx.fpx_config import FPXConfig, QGran
+from snip.fpx.fpx_fake_quantization import cast_to_fpx_repre_dynamic_scale
 import numpy as np
 from scipy.optimize import Bounds, LinearConstraint, milp
 import itertools

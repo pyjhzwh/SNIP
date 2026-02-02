@@ -5,7 +5,7 @@ from torch.optim.optimizer import ParamsT, _use_grad_for_differentiable
 from torch.optim.adamw import adamw
 from deepspeed import comm as dist
 import math
-from quant_framework.fpx.estimate_error_utils import frob_norm, deoutlier
+from snip.fpx.estimate_error_utils import frob_norm, deoutlier
 
 from typing import cast, List, Optional, Tuple, Union, Dict, Any
 

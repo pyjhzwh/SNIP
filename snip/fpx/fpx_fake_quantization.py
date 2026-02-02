@@ -4,7 +4,7 @@ from typing import Union
 import triton
 import triton.language as tl
 from triton.language.extra import libdevice
-from quant_framework.fpx.fpx_config import QGran, FPX_TYPE
+from snip.fpx.fpx_config import QGran, FPX_TYPE
 
 
 def _n_ones(n: int) -> int:

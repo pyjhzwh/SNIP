@@ -57,10 +57,10 @@ from transformers.testing_utils import CaptureLogger
 from transformers.trainer_utils import get_last_checkpoint
 from transformers.utils import check_min_version, send_example_telemetry
 from transformers.utils.versions import require_version
-from quant_framework.convert_layer import convert_model_to_fpx
-from quant_framework.training.trainer_callback import DumpEstErrorMetaCallback
-from quant_framework.training.optimizer import AdamWCollectStats
-from quant_framework.training.trainer import MyTrainer
+from snip.convert_layer import convert_model_to_fpx
+from snip.training.trainer_callback import DumpEstErrorMetaCallback
+from snip.training.optimizer import AdamWCollectStats
+from snip.training.trainer import MyTrainer
 from transformers.trainer_pt_utils import get_parameter_names
 from transformers.pytorch_utils import ALL_LAYERNORM_LAYERS
 

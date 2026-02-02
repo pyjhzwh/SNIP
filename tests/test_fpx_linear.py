@@ -1,5 +1,5 @@
 import torch
-from quant_framework.module.fpx_linear import FPXLinear
+from snip.module.fpx_linear import FPXLinear
 import pytest
 
 import torch.nn as nn

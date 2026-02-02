@@ -1,7 +1,7 @@
-# QuantFramework
+# SNIP
 
 ## Overview
-QuantFramework is a research project aimed at identifying the optimal quantization configurations per layer in LLM models during training to balance efficiency and quality. 
+SNIP is a research project aimed at identifying the optimal quantization configurations per layer in LLM models during training to balance efficiency and quality. 
 
 ### Efficiency Metric
 We use the fraction of the number of flops that utilize fp4 instead of fp8 as the proxy metric for efficiency, as we currently do not have access to the [NVIDIA Blackwell GPU](https://www.nvidia.com/en-us/data-center/technologies/blackwell-architecture/).
@@ -13,7 +13,7 @@ We employ two types of metrics for quality evaluation:
 
 ## File Structures
 
-- **quant_framework**: The main source files.
+- **snip**: The main source files.
     - **fpx**: 
         - fake quantization: fpx_configs.py, fpx_fake_quantization.py
         - estimate forward loss divergence and backward weight divergence: estimate_error_utils.py, process_bwd_err_utils.py

@@ -6,7 +6,7 @@ import os
 import triton
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from quant_framework.fpx.fpx_fake_quantization import (
+from snip.fpx.fpx_fake_quantization import (
     FPX_TYPE,
     fp32_to_fpx_fake_quant,
     fpx_to_fp32_fake_quant,
@@ -16,7 +16,7 @@ from quant_framework.fpx.fpx_fake_quantization import (
     fpx_to_fp32_fake_quant_triton,
     cast_to_fpx_repre_dynamic_scale,
 )
-from quant_framework.fpx.fpx_config import QGran
+from snip.fpx.fpx_config import QGran
 
 
 def binary(num):
