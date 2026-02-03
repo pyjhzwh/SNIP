@@ -1,7 +1,9 @@
 # SNIP
 
 ## Overview
-SNIP is a research project aimed at identifying the optimal quantization configurations per layer in LLM models during training to balance efficiency and quality. 
+This project provides the code for the paper "SNIP: An Adaptive Mixed Precision Framework for Subbyte Large Language Model Training" ([arXiv:2602.01410](https://arxiv.org/abs/2602.01410)), accepted at ASPLOS'26.
+SNIP is a research project aimed at identifying the optimal quantization configurations per layer in LLM models during training to balance efficiency and quality.
+ 
 
 ### Efficiency Metric
 We use the fraction of the number of flops that utilize fp4 instead of fp8 as the proxy metric for efficiency, as we currently do not have access to the [NVIDIA Blackwell GPU](https://www.nvidia.com/en-us/data-center/technologies/blackwell-architecture/).
